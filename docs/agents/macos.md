@@ -1,7 +1,7 @@
 # macOS (docs/adr/0021)
 
 ## Build on a developer's Mac
-- Qt 6.12.0 from Qt's own builds, with no Qt account: `uvx --from aqtinstall aqt install-qt mac desktop 6.12.0 clang_64 -m qtmultimedia qtshadertools -O ~/Qt`. Also `brew install icu4c` and `cargo install sccache --locked`.
+- Qt 6.12.0 from Qt's own builds, with no Qt account: `uvx --from aqtinstall aqt install-qt mac desktop 6.12.0 clang_64 -m qtpdf qtpositioning qtmultimedia qtshadertools -O ~/Qt`. Also `brew install icu4c` and `cargo install sccache --locked`.
 - Before `hb.py`: `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake`.
 
 ## Build on the Mac mini
