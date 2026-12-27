@@ -47,6 +47,13 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - A Repeater whose array model is computed again on each choice makes all its rows again: the clicked box loses its focus, and the next click lands on an unplaced row. Give it a model that does not change with the choice (the keys), and let the row look up the rest.
 - A window that unloads its content with a list on show sets the list's `model` to null first (`OriginalWindow.unload`). The list goes a turn later, and with rows still to make it warns "Cannot create delegate" now and then.
 - Rich text with a fixed `line-height` puts the glyphs at the foot of the line; `Label` puts them in its middle, as CSS does. Text beside a `Label` moves up by half of the free space (`SourceView.lift`).
+- **A list from the bottom up** (`verticalLayoutDirection: ListView.BottomToTop`, `ChatPane`): the messages on screen stay in place only with all of this. `tst_ChatTimeline` measures each message after every scroll and change.
+  - A delegate has its final height when it is made and when it is reused: `ensurePolished()` on its texts and layouts and `forceLayout()` on a Flow. A height that comes a frame later moves what is on screen.
+  - `ListView.nextSection` is set after the row has its place. Read the neighbour from the model.
+  - A Flow's `implicitWidth` follows its own width. In a part that is as wide as its content, give it a `Layout.preferredWidth` from its children, or a reused row keeps the width of an earlier one.
+  - The list alone moves the view when rows under it move. Keep the places before the change (`onRowsAboutToBe…`) and correct `contentY` after it (`hold`, `release`). A model can tell one row that goes up as many rows that go down.
+  - The list ignores `topMargin` and `bottomMargin` at the bottom: use a `header` item, which is the bottom. The y of row 0 is not always the same: calculate "at the bottom" from its item.
+- A `Banner` that is made in a hidden part with `shown: false` never shows: its state keeps the hidden `visible` and puts it back. Bind `visible: shown` there.
 
 ## Animations
 - An animation in a hidden part still runs and makes the render loop sync on every vsync (the app idled at 24% CPU). Every animation's `running` includes the part's `visible` (as `Spinner` and `ProgressLine` do). Count running animations through each object's `data` (`tst_SkeletonHidden`).

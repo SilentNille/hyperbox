@@ -27,6 +27,30 @@ AppFrame {
     // The key of the chosen chat; empty without one.
     property string chatKey: ""
     readonly property ChatList chatList: chatListLoader.item
+    // The chat's messages show over the thread list. A search covers all mail: its field and its
+    // results show in the list.
+    readonly property bool chatActive: chatsShown && chat !== null && !inbox.searching && query === "" && !chatSearch
+    readonly property ChatPane chatPane: chatPaneLoader.item
+    // The person went to the search field from a chat; it shows until the focus leaves it.
+    property bool chatSearch: false
+    // The model's rows are a chat's, not those of the mailbox or the search before it.
+    property bool chatRowsIn: false
+    // A chat opens at its newest message when its rows arrive.
+    property bool chatOpening: false
+    function focusSearch() {
+        chatSearch = chatsShown
+        list.search.input.forceActiveFocus()
+    }
+    // The focus goes to the messages of the chat, or to the rows of the list.
+    function focusList(reason = Qt.OtherFocusReason) {
+        if (query === "") chatSearch = false
+        if (chatActive) chatPane.focusMessages(reason)
+        else list.listView.forceActiveFocus(reason)
+    }
+    function revealRow(row) {
+        list.listView.positionViewAtIndex(row, ListView.Contain)
+        if (chatActive) chatPane.reveal(row)
+    }
     // The chosen chat (`Chat` of hyperbox_core::chats); null without one, or when it is gone.
     readonly property var chat: chatsShown ? chatList?.currentChat ?? null : null
     readonly property var chatAccount: chat ? accounts.find(a => a.id === chat.account) ?? null : null
@@ -46,6 +70,7 @@ AppFrame {
         const look = windowSettings.classicLook
         if (chatsShown && !chatsApplied) {
             chatsApplied = true
+            chatRowsIn = false
             if (!restoringMailbox) setMailbox(scope, "inbox", "", false)
             showChat(chatKey || windowSettings.lastChat)
             if (compact) showPage(0, Qt.OtherFocusReason)
@@ -70,10 +95,10 @@ AppFrame {
         if (key !== chatKey) {
             navigation.leaving()
             showChat(key)
-        } else if (thread < 0) list.scrollToTop()
+        } else if (thread < 0) chatPane.showNewest()
         else Qt.callLater(selectPendingThread)
         pendingThread = thread
-        showPage(1)
+        showPage(1, Qt.OtherFocusReason)
     }
     // The list shows the chat's threads, none of them open: an action never meets a thread that
     // nobody chose.
@@ -93,6 +118,7 @@ AppFrame {
         inbox.setChat(key || "none")
         list.currentIndex = -1
         paneOpen = false
+        chatOpening = true
     }
     function showFolders(shown) {
         navigation.leaving()
@@ -284,7 +310,8 @@ AppFrame {
     MailStatus {
         id: status
         threads: inbox
-        scope: root.scope
+        // A chat says what its own account does.
+        scope: root.chat?.account ?? root.scope
         place: root.folder || (root.mailbox === "inbox" ? qsTr("Inbox") : root.mailboxTitle)
         accountSyncs: root.accountSyncs
         firstSyncs: root.firstSyncs
@@ -557,7 +584,7 @@ AppFrame {
         if (!address) return
         list.search.text = ""
         list.search.chips = ['from:"' + address.replace(/"/g, "") + '"']
-        list.search.input.forceActiveFocus()
+        focusSearch()
     }
 
     // An import changed what the shell keeps its own copy of (Main.qml).
@@ -638,16 +665,16 @@ AppFrame {
     KeyAction { action: "mail.star"; enabled: root.mailKeys && root.currentThread >= 0; onActivated: root.toggleStar() }
     KeyAction { action: "mail.toggleRead"; enabled: root.mailKeys && root.currentThread >= 0; onActivated: root.markUnread() }
     KeyAction { action: "mail.move"; enabled: root.mailKeys && root.currentThread >= 0; onActivated: actions.runCurrent("move") }
-    KeyAction { action: "mail.select"; enabled: root.mailKeys && !root.draftsView && list.currentIndex >= 0; onActivated: inbox.toggleChecked(list.currentIndex) }
-    KeyAction { action: "mail.selectDown"; enabled: root.mailKeys && !root.draftsView && list.currentIndex >= 0; onActivated: root.extendSelection(1) }
-    KeyAction { action: "mail.selectUp"; enabled: root.mailKeys && !root.draftsView && list.currentIndex >= 0; onActivated: root.extendSelection(-1) }
+    KeyAction { action: "mail.select"; enabled: root.mailKeys && !root.draftsView && !root.chatActive && list.currentIndex >= 0; onActivated: inbox.toggleChecked(list.currentIndex) }
+    KeyAction { action: "mail.selectDown"; enabled: root.mailKeys && !root.draftsView && !root.chatActive && list.currentIndex >= 0; onActivated: root.extendSelection(1) }
+    KeyAction { action: "mail.selectUp"; enabled: root.mailKeys && !root.draftsView && !root.chatActive && list.currentIndex >= 0; onActivated: root.extendSelection(-1) }
     // Ctrl A checks every thread only while the list has the focus: in the reader it selects the
     // mail's text, and in an editor it selects the text (a page takes no shortcut override).
-    KeyAction { action: "mail.selectAll"; enabled: root.mailKeys && !root.draftsView && root.inside(root.Window.activeFocusItem, list); onActivated: inbox.checkAll() }
+    KeyAction { action: "mail.selectAll"; enabled: root.mailKeys && !root.draftsView && !root.chatActive && root.inside(root.Window.activeFocusItem, list); onActivated: inbox.checkAll() }
     // Select all and Select unread of the command palette and the selection menu: the loaded
     // threads, wherever the focus is. The list then takes the focus, so the keys act on the
     // selection.
-    readonly property bool canSelectAll: !draftsView && !outboxView && list.listView.count > 0
+    readonly property bool canSelectAll: !draftsView && !outboxView && !chatActive && list.listView.count > 0
     readonly property bool canSelectUnread: canSelectAll && inbox.unreadRows > 0
     function selectAll() {
         inbox.checkAll()
@@ -678,7 +705,7 @@ AppFrame {
         inbox.checkRange(from, to)
         list.currentIndex = to
     }
-    KeyAction { action: "workspace.search"; enabled: root.mailKeys; onActivated: list.search.input.forceActiveFocus() }
+    KeyAction { action: "workspace.search"; enabled: root.mailKeys; onActivated: root.focusSearch() }
     KeyAction { action: "workspace.next"; enabled: root.mailKeys; onActivated: root.next() }
     KeyAction { action: "workspace.previous"; enabled: root.mailKeys; onActivated: root.previous() }
 
@@ -817,7 +844,7 @@ AppFrame {
         if (row < 0) return
         unarchived = -1
         list.currentIndex = row
-        list.listView.positionViewAtIndex(row, ListView.Contain)
+        revealRow(row)
     }
     // The list follows your replies on their way: each thread shows as the store will list it once
     // the reply's copy is in (ThreadListModel.setSending), and its row shows the send's status.
@@ -1136,7 +1163,7 @@ AppFrame {
         const row = inbox.rowOf(pendingThread)
         if (row >= 0) {
             list.currentIndex = row
-            list.listView.positionViewAtIndex(row, ListView.Contain)
+            revealRow(row)
             pendingThread = -1
             return true
         }
@@ -1157,8 +1184,14 @@ AppFrame {
         function onRowsInserted() {
             if (root.pendingThread >= 0) Qt.callLater(root.selectPendingThread)
         }
+        function onSearchingChanged() { if (inbox.searching) root.chatRowsIn = false }
         function onLoaded() {
             root.localRead = true
+            root.chatRowsIn = root.chatsShown && !inbox.searching
+            if (root.chatOpening && root.chatActive) {
+                root.chatOpening = false
+                root.chatPane.showNewest()
+            }
             if (root.selectPendingThread()) {
                 root.pickFirst = false
                 return
@@ -1237,7 +1270,7 @@ AppFrame {
     readonly property bool listAtCorner: paged ? page === 1 : below || !paneOpen
     // The middle of the action row at that corner, from the window's top, where it is not the
     // reader toolbar's (Main lines the window buttons up with it): the list's. -1 elsewhere.
-    readonly property real cornerActionsCenter: listAtCorner ? list.y + list.actionsCenter : -1
+    readonly property real cornerActionsCenter: listAtCorner ? list.y + ((chatActive ? chatPane?.actionsCenter : undefined) ?? list.actionsCenter) : -1
     readonly property bool docked: widthClass === "expanded" || chatNarrow
     // Under rail-width + list-width-min + reader-width-min (1048 px), plus sidebar-width while the
     // sidebar docks open (1288 px), the list and the reader may go to their tight widths, and the
@@ -1284,7 +1317,7 @@ AppFrame {
         const regions = (nav ? [nav] : []).concat(list.visible ? [list] : []).concat(pane.visible && currentThread >= 0 ? [pane] : [])
         const here = regions.findIndex(r => inside(Window.activeFocusItem, r))
         const next = regions[(here + step + regions.length) % regions.length]
-        if (next === list) list.listView.forceActiveFocus(Qt.TabFocusReason)
+        if (next === list) focusList(Qt.TabFocusReason)
         else if (next === pane) pane.flickable.forceActiveFocus(Qt.TabFocusReason)
         else next.focusCurrent(Qt.TabFocusReason)
     }
@@ -1293,7 +1326,7 @@ AppFrame {
     function focusPage(reason = Qt.TabFocusReason) {
         if (page === 0 && compact) chatsShown ? chatList?.focusCurrent(reason) : sidebar.focusDestination(reason)
         else if (readerPaged) pane.flickable.forceActiveFocus(reason)
-        else list.listView.forceActiveFocus(reason)
+        else focusList(reason)
     }
     // Push or pop to `to` (while `paged`). The new page shows at once under the motion layer, so input
     // never waits for the animation.
@@ -1312,7 +1345,7 @@ AppFrame {
     // `then`: what the open pane shows; a list that scrolls to it does so in the motion.
     function openReader(moving = true, then = () => {}) {
         paneMotion.settle()
-        if (!paged && !paneOpen) return paneMotion.run(() => { paneOpen = true; then() }, moving)
+        if (!paged && !paneOpen) return paneMotion.run(() => { paneOpen = true; then() }, moving && !chatActive)
         if (paged) showPage(2)
         then()
     }
@@ -1324,7 +1357,7 @@ AppFrame {
             page = 1
             paneOpen = false
             Qt.callLater(keepFocus)
-        })
+        }, !chatActive)
     }
     // The thread at the cursor is the person's choice: it shows, also from a selection.
     function readCursor() {
@@ -1445,7 +1478,7 @@ AppFrame {
         const row = inbox.rowOf(id)
         if (row < 0) return false
         list.currentIndex = row
-        list.listView.positionViewAtIndex(row, ListView.Contain)
+        revealRow(row)
         if (selecting) openedThread = id
         return true
     }
@@ -2118,11 +2151,11 @@ AppFrame {
             if (readerPaged) showPage(1)
         }
         else inbox.clearChecked()
-        list.listView.forceActiveFocus()
+        root.focusList()
     }
     TapHandler {
         enabled: root.mailContentActive
-        onTapped: if (list.search.input.activeFocus || root.chatList?.search.input.activeFocus) list.listView.forceActiveFocus()
+        onTapped: if (list.search.input.activeFocus || root.chatList?.search.input.activeFocus) root.focusList()
     }
     Binding {
         target: list.search
@@ -2207,7 +2240,8 @@ AppFrame {
         Layout.column: 1
         readonly property bool readerBeside: root.beside && root.paneOpen
         Layout.minimumWidth: !readerBeside ? 0 : root.tight ? Theme.listWidthTight : Theme.listWidthMin
-        Layout.maximumWidth: readerBeside ? list.chosenWidth : Number.POSITIVE_INFINITY
+        Layout.maximumWidth: !readerBeside ? Number.POSITIVE_INFINITY
+            : root.chatActive ? Math.max(list.chosenWidth, (root.width - navColumn.width) / 2) : list.chosenWidth
         readerBelow: root.below && root.paneOpen
         maximumHeight: root.height - 3 * root.islandGap - root.belowMinimumHeight
         Layout.minimumHeight: readerBelow ? list.minimumHeight : 0
@@ -2264,7 +2298,7 @@ AppFrame {
             function onContentHeightChanged() { list.nearEnd() }
             function onHeightChanged() { list.nearEnd() }
         }
-        resizable: readerBeside || readerBelow
+        resizable: (readerBeside && !root.chatActive) || readerBelow
         title: inbox.searching ? qsTr("Search") : root.chatsShown ? (root.chat ? root.chatList.nameOf(root.chat) : "") : root.mailboxTitle
         meta: inbox.searching ? (inbox.threadCount === 1 ? qsTr("1 result") : qsTr("%1 results").arg(inbox.threadCount)) : ""
         model: root.draftsView ? draftRows : root.outboxView ? outboxRows : inbox
@@ -2398,6 +2432,60 @@ AppFrame {
             }
         ]
     }
+    // Under a chat the list keeps its model and cursor, but takes no focus, click or screen reader.
+    Binding { target: list.contentItem; property: "visible"; value: !root.chatActive }
+    Connections {
+        target: list.search.input
+        enabled: root.chatSearch
+        function onActiveFocusChanged() {
+            if (list.search.input.activeFocus || !root.Window.active || root.query !== "") return
+            root.chatSearch = false
+            Qt.callLater(root.keepFocus)
+        }
+    }
+    // One chat in the list's place.
+    Loader {
+        id: chatPaneLoader
+        parent: list
+        anchors.fill: parent
+        // Under the line that resizes the list over a thread below it.
+        z: 1
+        active: root.chatMode
+        visible: root.chatActive
+        sourceComponent: ChatPane {
+            chat: root.chat
+            name: chat ? root.chatList.nameOf(chat) : ""
+            account: root.chatAccount
+            markAccount: !root.singleAccount
+            model: root.chatRowsIn && root.chatsShown ? inbox : null
+            currentIndex: list.currentIndex
+            loading: !root.chatRowsIn || inbox.folderLoading
+            error: inbox.folderError
+            loadingOlder: root.listEnd.state === "loading"
+            // An account in its first sync still gets older mail.
+            ended: root.listEnd.state === "end" && !root.firstSyncs.some(s => s.id === root.chat?.account)
+            notice: offline
+            back: root.compact ? qsTr("Chats") : ""
+            cornerRoom: list.cornerRoom
+            photoResolver: list.photoResolver
+            sendRows: root.sendRows
+            onBackClicked: navigation.back()
+            onSearchRequested: root.focusSearch()
+            onNearEnd: inbox.loadMore()
+            onMenuRequested: (thread, anchor, x, y, keyboard) => actions.showThread(thread, anchor, x, y, keyboard)
+            onCursorRequested: index => {
+                list.currentIndex = index
+                root.cursorMoved()
+            }
+            onThreadOpened: index => {
+                const previous = list.currentIndex
+                Analytics.count("thread_open", "list")
+                list.currentIndex = index
+                root.openPage(index, previous)
+                root.choose(inbox.threadId(index))
+            }
+        }
+    }
     // The header of a thread from its list row: { subject, tone, account, address }, or null.
     function rowHeader(thread) {
         const row = inbox.rowOf(thread)
@@ -2419,6 +2507,7 @@ AppFrame {
         if (v.currentIndex < v.count - 1 || v.count === 0) {
             v.incrementCurrentIndex()
             cursorMoved()
+            if (chatActive) chatPane.reveal(v.currentIndex)
         } else if (!root.draftsView && !inbox.searching) {
             root.nextWaits = true
             inbox.loadMore()
@@ -2429,6 +2518,7 @@ AppFrame {
         if (v.currentIndex <= 0) return
         v.decrementCurrentIndex()
         cursorMoved()
+        if (chatActive) chatPane.reveal(v.currentIndex)
     }
     Connections {
         target: inbox
@@ -2507,7 +2597,7 @@ AppFrame {
         EmptyState {
             icon: "users"
             title: qsTr("Choose a chat")
-            body: qsTr("Its threads show here.")
+            body: qsTr("Its messages show here.")
         }
     }
     // No thread, and an account cannot sync (LoadingEmptyKit, offline pane); the banner

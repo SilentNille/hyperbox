@@ -8,7 +8,11 @@ import "../../../ui/tests/support"
 // Captures of chat mode (docs/adr/0031) on the real window (Main.qml) in the demo. The out file's
 // name picks the state, the theme, the style and the window size:
 //   hb capture crates/app/tests/capture/ChatsApp.qml <dir>/chat-dark-classic-1440x900.png 1440 900 dark
-// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), hover,
+// With HYPERBOX_DEMO_LONG_CHAT=1 the chat with Lina has more than 100 threads, and there is a
+// group of four people.
+// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), up (older
+// messages), machine (an automated sender's chat), entry (the pointer on a message), keys (a
+// message chosen with the arrows), opening (the messages load), empty, offline, hover,
 // pressed, focus, automated (the section open), account (one account's chats), filter, nomatch, folders, loading,
 // nomail, long (long names and lines), many (hundreds of chats, at the end of People).
 Item {
@@ -55,6 +59,7 @@ Item {
         return null
     }
     function row(name) { return find(chats.listView, c => c.objectName === "chatRow" && c.fullName.startsWith(name)) }
+    function entry(index) { return find(shell.chatPane.listView.itemAtIndex(index), c => c.objectName === "chatEntry") }
     function click(item) { input.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1) }
     function fake(section, names, more = {}) {
         const now = Format.now / 1000
@@ -65,7 +70,7 @@ Item {
     function part(chats, total = chats.length) { return { total, unread: 4, chats } }
     function open() {
         const none = part([])
-        if (["chat", "thread", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
+        if (["chat", "thread", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
         else if (state === "group") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
         else if (state === "account") shell.chooseAccount(1)
@@ -97,7 +102,23 @@ Item {
             { what: "all mail is in", until: () => test.rested(1200), then: () => { test.since = Date.now(); test.open() } },
             { what: "the state", until: () => test.rested(700), then: () => {
                   test.since = Date.now()
-                  if (test.state === "thread") test.click(test.shell.listPane.listView.itemAtIndex(0))
+                  const messages = test.shell.chatPane?.listView
+                  if (test.state === "thread") test.click(test.entry(0))
+                  else if (test.state === "up") messages.contentY -= 700
+                  else if (test.state === "machine") test.shell.openChat(test.chats.sections.automated.chats[0].key)
+                  else if (test.state === "entry") input.mouseMove(test.entry(0), 60, 20, -1, Qt.NoButton, Qt.NoModifier)
+                  else if (test.state === "keys") {
+                      test.shell.focusList(Qt.TabFocusReason)
+                      input.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+                      input.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+                  } else if (test.state === "opening" || test.state === "empty") {
+                      test.shell.chatPane.loading = test.state === "opening"
+                      test.shell.chatPane.model = null
+                  }
+                  else if (test.state === "offline") {
+                      test.shell.banner.text = "No connection. Hyperbox shows the mail on this device."
+                      test.shell.banner.shown = true
+                  }
                   else if (test.state === "hover") input.mouseMove(test.row("Omar"), 90, 20, -1, Qt.NoButton, Qt.NoModifier)
                   else if (test.state === "pressed") input.mousePress(test.row("Omar"), 90, 20, Qt.LeftButton, Qt.NoModifier, -1)
                   else if (test.state === "focus") {

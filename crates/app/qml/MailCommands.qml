@@ -61,7 +61,7 @@ Item {
             const select = []
             if (shell.canSelectAll) select.push({id: "selectAll", label: qsTr("Select all"), icon: "check-square", kbd: Keymap.hint("mail.selectAll"), run: () => shell.selectAll()})
             if (shell.canSelectUnread) select.push({id: "selectUnread", label: qsTr("Select unread"), icon: "check-square", run: () => shell.selectUnread()})
-            const actions = [{id: "search", label: qsTr("Search"), icon: "search", kbd: Keymap.hint("workspace.search"), run: () => shell.listPane.search.input.forceActiveFocus()}]
+            const actions = [{id: "search", label: qsTr("Search"), icon: "search", kbd: Keymap.hint("workspace.search"), run: () => shell.focusSearch()}]
                 .concat(select)
                 .concat(shell.folderGroupItems())
                 .concat(shell.paneItems())

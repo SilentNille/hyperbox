@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::contract::model::{AccountId, Address, ThreadId, Timestamp};
+use crate::contract::model::{AccountId, Address, AttachmentInfo, ThreadId, Timestamp};
 
 /// What the grouping needs of one Thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct Opener {
     pub from: Address,
     pub date: Timestamp,
     pub text: String,
+    /// Its files, without the images in its text.
+    pub files: Vec<AttachmentInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

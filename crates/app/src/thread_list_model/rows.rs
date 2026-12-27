@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cxx_qt_lib::{QString, QVariant};
-use hyperbox_core::contract::model::{AccountId, ThreadId, ThreadRow};
+use hyperbox_core::contract::model::{AccountId, AttachmentInfo, ThreadId, ThreadRow};
 
 use super::selection;
 use crate::compose::sender::own_addresses;
@@ -39,10 +39,11 @@ pub(super) enum Role {
     OpenerDate,
     OpenerText,
     OpenerOwn,
+    OpenerFiles,
 }
 
 impl Role {
-    pub(super) const ALL: [Role; 22] = [
+    pub(super) const ALL: [Role; 23] = [
         Role::ThreadId,
         Role::From,
         Role::Subject,
@@ -65,6 +66,7 @@ impl Role {
         Role::OpenerDate,
         Role::OpenerText,
         Role::OpenerOwn,
+        Role::OpenerFiles,
     ];
 
     pub(super) fn id(self) -> i32 {
@@ -101,6 +103,7 @@ impl Role {
             Role::OpenerDate => "openerDate",
             Role::OpenerText => "openerText",
             Role::OpenerOwn => "openerOwn",
+            Role::OpenerFiles => "openerFiles",
         }
     }
 
@@ -133,6 +136,7 @@ impl Role {
             Role::OpenerDate => opener(row, |o| QVariant::from(&(o.date as f64))),
             Role::OpenerText => opener(row, |o| QVariant::from(&QString::from(o.text.as_str()))),
             Role::OpenerOwn => opener(row, |o| QVariant::from(&o.own)),
+            Role::OpenerFiles => opener(row, |o| QVariant::from(&QString::from(o.files.as_str()))),
         }
     }
 }
@@ -163,6 +167,18 @@ pub(super) struct Opener {
     pub(super) text: String,
     /// The person wrote it.
     pub(super) own: bool,
+    /// Its files as JSON, `[{ name, size }]`; empty without one.
+    pub(super) files: String,
+}
+
+fn files_json(files: &[AttachmentInfo]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let files = files
+        .iter()
+        .map(|f| serde_json::json!({ "name": f.name, "size": f.size }));
+    serde_json::Value::from_iter(files).to_string()
 }
 
 fn opener(row: &Row, value: impl Fn(&Opener) -> QVariant) -> QVariant {
@@ -196,6 +212,7 @@ pub(super) async fn add_openers(
                 date: o.date,
                 text: o.text,
                 own,
+                files: files_json(&o.files),
             }
         });
     }

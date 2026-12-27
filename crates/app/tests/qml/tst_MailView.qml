@@ -77,9 +77,9 @@ Item {
               then: () => test.window.closeSettings() },
             { what: "the mail is back", until: () => test.shell.visible && !test.settings.visible,
               then: () => test.shell.openChat(test.shell.chatList.sections.people.chats[0].key) },
-            { what: "a chat", until: () => test.shell.threads.threadCount > 0 && test.shell.listPane.listView.itemAtIndex(0) !== null,
+            { what: "a chat", until: () => test.shell.threads.threadCount > 0 && !!test.shell.chatPane.listView.itemAtIndex(0),
               then: () => {
-                  const row = test.shell.listPane.listView.itemAtIndex(0)
+                  const row = test.find(test.shell.chatPane.listView.itemAtIndex(0), c => c.objectName === "chatEntry")
                   input.mouseClick(row, row.width / 2, row.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
               } },
             { what: "a thread opens in Chat", until: () => test.shell.thread !== null && test.shell.chosenThread === test.shell.threads.threadId(0),
