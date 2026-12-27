@@ -944,7 +944,8 @@ Window {
             showToggle: !window.settingsOpen
             moreNote: !updateFlow.dot ? "" : updateFlow.menuAction === "update" ? qsTr("update available") : qsTr("update ready")
             contextEnabled: !window.adding && !window.calendarPending
-            profile: AppInfo.profile
+            // "Chat" is this fork's release build, not a dev build.
+            profile: AppInfo.profile === "Chat" ? "" : AppInfo.profile
             onMailRequested: reason => {
                 if (window.settingsOpen) window.closeSettings()
                 window.requestWorkspace(false, reason)
