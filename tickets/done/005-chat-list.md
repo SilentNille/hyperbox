@@ -36,14 +36,14 @@ In Chat, the left column lists the chats of the chosen account, newest first.
 
 **Checks**
 - `tst_ChatList` (new) uses the real window in the demo: Classic to Chat to Classic in the open window, sections, filter, no match, no mail, loading, keys, folders, one account, Back, medium and narrow windows. `tst_MailView` opens a chat and a new window in Chat. New Rust tests: `a_chat_names_its_unread_threads`, `an_unsent_answer_and_a_deleted_mail_are_not_the_last_word`.
-- Break tests: 14 rules in QML and 4 in Rust, each broken once and seen to fail. Two checks passed at first and were too weak. The stronger one found a real fault: a pane that was closed in Classic came back open.
+- Break tests: 16 rules in QML and 4 in Rust, each broken once and seen to fail. Two checks passed at first and were too weak. The stronger one found a real fault: a pane that was closed in Classic came back open. The test of a notification found another one: it opened the chat without its thread. Both are repaired.
 - Captures of 16 states, looked at in dark and light (`.agent/captures/005/`, not in git).
 - Classic, `LayoutsApp` at 1440x900 against `target/chat-baseline`: 0 different pixels in dark and light.
 - fmt passed. clippy on core, store and `hyperbox` (lib, bins, tests) passed with only T-019's `collapsible_if` allowed.
 - Rust, core, store, `hyperbox` and keymap: 990 run, 989 passed, 1 failed (`a_huge_file_stops_the_session`, T-019). The QML runner `qml_tests` was left out.
-- QML, full run: 371 tests, 368 passed, 3 failed: the quarantined `ComposeCcBcc`, `SettingsSending` and `ThreadFold`.
+- QML, full run: 371 tests, 368 passed, 3 failed: the quarantined `ComposeCcBcc`, `SettingsSending` and `ThreadFold`. After it only `openChat` changed (the notification, chat mode only): `tst_ChatList` and `tst_MailView` passed again, the full run was not repeated.
 - The demo app (`hb.py run`) started with Chat on, kept Classic's look in its settings and stopped cleanly. Nobody clicked in it: no tool on this Mac can. The clicks are synthetic ones on the real window in `hyperbox-capture`.
 
 **Open**
-- Not tested: a click on a notification while the chats show, and real photos on the faces.
+- Not tested: real photos on the faces.
 - `patch_shell.py` holds only T-006 and T-007 now. It applies on a copy and both files parse; it was not shown.

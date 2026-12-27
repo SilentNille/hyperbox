@@ -25,6 +25,7 @@ Item {
     readonly property var list: shell?.listPane.listView ?? null
     property string kept
     property int inbox
+    property real noted
     property var saved: null
 
     function check(ok, what) {
@@ -160,6 +161,22 @@ Item {
             { what: "a key that goes to a mailbox leaves the chats", until: () => !test.shell.chatsShown && test.shell.mailbox === "starred",
               then: () => test.shell.navigateBack() },
             { what: "Back returns to the chat", until: () => test.shell.chatsShown && test.showsChat(test.shell.chatKey),
+              then: () => {
+                  test.noted = test.threads()[0]
+                  test.click(test.row("Lina Haddad"), "Lina's chat")
+              } },
+            { what: "a chat before the notification", until: () => test.showsChat(test.kept),
+              then: () => test.shell.openInboxNotification(test.shell.chat.account, test.noted, true) },
+            { what: "a notification opens the thread in its chat", until: () => test.shell.chatsShown && test.shell.paneOpen && test.shell.thread !== null
+                  && test.shell.currentThread === test.noted && test.showsChat(test.chats.book.chatOf(test.noted)),
+              then: () => {
+                  test.shell.closePane()
+                  test.list.currentIndex = -1
+                  test.shell.openInboxNotification(test.shell.chat.account, test.noted, true)
+                  // The rows are there: it does not wait for a new read.
+                  Qt.callLater(() => check(test.list.currentIndex >= 0, "the thread is chosen at once"))
+              } },
+            { what: "also when its chat shows already", until: () => test.shell.paneOpen && test.shell.thread !== null && test.shell.currentThread === test.noted,
               then: () => {
                   const other = test.shell.nav.accounts.findIndex(a => a.id !== test.shell.chat.account)
                   test.shell.chooseAccount(other)

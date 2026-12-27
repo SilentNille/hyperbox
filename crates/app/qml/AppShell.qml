@@ -66,12 +66,13 @@ AppFrame {
     }
     // A chat the person chose, or that holds a thread to open.
     function openChat(key, thread = -1) {
+        // Another chat's thread is chosen when its rows arrive.
         if (key !== chatKey) {
             navigation.leaving()
             showChat(key)
         } else if (thread < 0) list.scrollToTop()
+        else Qt.callLater(selectPendingThread)
         pendingThread = thread
-        if (thread >= 0) Qt.callLater(selectPendingThread)
         showPage(1)
     }
     // The list shows the chat's threads, none of them open: an action never meets a thread that
