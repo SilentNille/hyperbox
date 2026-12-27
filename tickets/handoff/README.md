@@ -3,8 +3,8 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001 to T-006, T-017, T-018.
-- T-007 to T-016: not started. A click on a message opens its thread in the existing reader.
+- Done, merged, pushed: T-001 to T-007, T-017, T-018.
+- T-008 to T-016: not started.
 
 ## Running things on this Mac
 - `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake CARGO_BUILD_JOBS=6` before `hb.py`. Do not set `HYPERBOX_CAPTURE_PLATFORM`: the tests then open real windows and fail (`docs/agents/macos.md`, "QML tests"). No `timeout` command. zsh fails on an unmatched glob.
@@ -21,7 +21,7 @@ What the first session knew and had not merged. Read only the part for your tick
 - `ChatPane.qml` lies over `ListPane`, whose model, cursor (`list.currentIndex`) and geometry go on working. In `AppShell`: `chatActive` (the messages show; false in a search), `chatPane`, `focusList(reason)`, `focusSearch()`, `revealRow(row)`.
 - `ChatPane.footer` is an empty slot under the messages for T-008's send box. `showNewest()` goes to the newest message. A message in `sendRows` shows its state in the place of the last reply's time.
 - `hold()` and `release()` keep the messages in place when rows change: a new part that changes the height of an entry needs `hold()` first.
-- `ChatPane` marks the chosen message (`current`). T-007: J and K and the arrows of the reader's toolbar still go through the list from the top, so J goes to an older message, up in the chat, while Down goes to a newer one. The full view was not tried from a chat.
+- `ChatPane` marks the chosen message (`current`).
 - T-009: "Mark all as read" has no button yet. `for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false)` does it. The refresh button of the list is not in the chat's head.
 - `HYPERBOX_DEMO_LONG_CHAT=1`: the demo's chat with Lina has more than 100 threads, and there is a group of four (`// env:` in a QML test).
 
@@ -35,10 +35,12 @@ What the first session knew and had not merged. Read only the part for your tick
 - `ThreadListModel.setChat(key)`: the list shows the chat's threads, with the roles `openerFrom/Email/Date/Text/Own` (the first message). An empty key gives the mailbox back. An archived thread stays in its chat.
 - `tst_ChatBook.qml` shows both in use.
 
-## T-007, decisions
+## What T-007 made for the next tickets
 - Pages of a narrow window: 0 chats, 1 chat, 2 thread. In a medium window (`chatNarrow`) the chat and its thread take turns.
-- Opening a chat chooses no thread and closes the pane, so E or Delete never hits a thread nobody sees chosen. A click opens the pane, with no pane motion (it would draw list rows).
-- A search or its focused field shows the classic list.
+- `closePane()` and `openReader()` keep the messages in place. In a chat they run with no pane motion (it would draw list rows).
+- `next()` and `previous()` go down and up on the screen; `stepNewer()` and `stepOlder()` go in time.
+- `paneOpens` is false while no message is chosen in a chat: nothing then opens an empty pane.
+- `tst_ChatThread` has helpers to measure places (`note`, `still`, `openedStill`): T-008's box changes the height of the messages.
 
 ## Later tickets
 - T-008: `Composer` has `newDraftId`, `saveDraft`, `send(key, json)`, `sent`/`refused`, `sendProblems`; `ComposeFlow` has `newMessageTo(address)` and `submit`. The highest risk is mail to the wrong people: test the exact From, To, Cc and subject.

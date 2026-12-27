@@ -14,6 +14,7 @@ T.ToolBar {
     id: root
 
     property bool back: false
+    property string backText: qsTr("Back to list")
     property bool closable: false
     property bool fullViewAvailable: false
     property bool fullView: false
@@ -110,7 +111,7 @@ T.ToolBar {
             visible: root.back
             size: "sm"
             icon.name: "chevron-left"
-            text: qsTr("Back to list")
+            text: root.backText
             kbd: "Esc"
             onClicked: root.backClicked()
         }

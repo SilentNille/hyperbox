@@ -10,11 +10,12 @@ import "../../../ui/tests/support"
 //   hb capture crates/app/tests/capture/ChatsApp.qml <dir>/chat-dark-classic-1440x900.png 1440 900 dark
 // With HYPERBOX_DEMO_LONG_CHAT=1 the chat with Lina has more than 100 threads, and there is a
 // group of four people.
-// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), up (older
-// messages), machine (an automated sender's chat), entry (the pointer on a message), keys (a
-// message chosen with the arrows), opening (the messages load), empty, offline, hover,
-// pressed, focus, automated (the section open), account (one account's chats), filter, nomatch, folders, loading,
-// nomail, long (long names and lines), many (hundreds of chats, at the end of People).
+// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), below (one
+// under the messages), full (one in full view), up (older messages), machine (an automated sender's
+// chat), entry (the pointer on a message), keys (a message chosen with the arrows), opening (the
+// messages load), empty, offline, hover, pressed, focus, automated (the section open), account (one
+// account's chats), filter, nomatch, folders, loading, nomail, long (long names and lines), many
+// (hundreds of chats, at the end of People).
 Item {
     id: test
     readonly property bool busy: true
@@ -31,10 +32,11 @@ Item {
         look.setValue("mode", parts[2])
         look.setValue("theme", "hyperbox")
         look.setValue("layout", parts[3])
-        look.setValue("readingPane", "right")
+        look.setValue("readingPane", state === "below" ? "bottom" : "right")
         look.setValue("mailView", "chat")
         place.setValue("lastChat", "")
         place.setValue("lastMailbox", undefined)
+        place.setValue("fullView", false)
         look.sync()
         place.sync()
         mainLoader.active = true
@@ -70,7 +72,7 @@ Item {
     function part(chats, total = chats.length) { return { total, unread: 4, chats } }
     function open() {
         const none = part([])
-        if (["chat", "thread", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
+        if (["chat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
         else if (state === "group") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
         else if (state === "account") shell.chooseAccount(1)
@@ -104,6 +106,11 @@ Item {
                   test.since = Date.now()
                   const messages = test.shell.chatPane?.listView
                   if (test.state === "thread") test.click(test.entry(0))
+                  else if (test.state === "below") test.click(test.entry(2))
+                  else if (test.state === "full") {
+                      test.shell.toggleFullView()
+                      test.click(test.entry(2))
+                  }
                   else if (test.state === "up") messages.contentY -= 700
                   else if (test.state === "machine") test.shell.openChat(test.chats.sections.automated.chats[0].key)
                   else if (test.state === "entry") input.mouseMove(test.entry(0), 60, 20, -1, Qt.NoButton, Qt.NoModifier)

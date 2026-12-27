@@ -63,8 +63,9 @@ AppFrame {
         // chatMode tells first: chatsShown follows, and calls again.
         if (chatsShown !== (chatMode && !chatFolders)) return
         if (chatMode && windowSettings.classicLook.pane === undefined) {
-            // The pane and the sidebar as the person left them come back with the folders and Classic.
-            windowSettings.classicLook = { pane: paneOpen, sidebar: sidebarExpanded }
+            // The pane and the sidebar as the person left them come back with the folders and Classic,
+            // Full view with Classic.
+            windowSettings.classicLook = { pane: paneOpen, sidebar: sidebarExpanded, full: fullView }
             sidebarExpanded = true
         }
         const look = windowSettings.classicLook
@@ -85,6 +86,7 @@ AppFrame {
         if (!chatMode && look.pane !== undefined) {
             sidebarExpanded = look.sidebar
             paneOpen = look.pane
+            fullView = look.full ?? fullView
             chatFolders = false
             windowSettings.classicLook = {}
         }
@@ -1184,6 +1186,11 @@ AppFrame {
         function onRowsInserted() {
             if (root.pendingThread >= 0) Qt.callLater(root.selectPendingThread)
         }
+        // The chat's last thread left it: no empty pane stays beside the chat.
+        function onRowsRemoved() {
+            // The chat itself can be gone already.
+            if (root.chatsShown && root.chatRowsIn && inbox.rowCount() === 0 && root.pendingThread < 0 && !root.paged && root.paneOpen) root.closePane()
+        }
         function onSearchingChanged() { if (inbox.searching) root.chatRowsIn = false }
         function onLoaded() {
             root.localRead = true
@@ -1365,14 +1372,18 @@ AppFrame {
         if (selecting && paged) openedThread = currentThread
         choose(currentThread)
     }
+    // The way back from the thread page.
+    readonly property string backText: chatsShown ? qsTr("Back to chat") : qsTr("Back to list")
     // The pane's first button: Close pane, or Back to list.
     function leaveReader() { paneMotion.settle(); paged ? navigation.back() : closePane() }
+    // A chat's pane opens only with a message chosen; Classic's stays open without a thread.
+    readonly property bool paneOpens: !chatsShown || currentThread >= 0
     // F8. One page at a time: from the thread to the list, and back to the thread.
     function togglePane() {
         paneMotion.settle()
         if (!paged) {
             if (paneOpen) closePane()
-            else openReader(true, readCursor)
+            else if (paneOpens) openReader(true, readCursor)
         } else if (page === 2) navigation.back()
         else if (page === 1 && (currentThread >= 0 || outboxMessage !== null)) {
             navigation.leaving(currentThread)
@@ -1390,7 +1401,7 @@ AppFrame {
                 if (threadShows) paneOpen = true
                 navigation.hasPage = false
                 fullView = false
-            })
+            }, !chatActive)
             return
         }
         const threadShows = paneOpen && !showSummary && !addedWanted && (currentThread >= 0 || outboxMessage !== null)
@@ -1398,7 +1409,7 @@ AppFrame {
             navigation.hasPage = true
             page = threadShows ? 2 : 1
             fullView = true
-        })
+        }, !chatActive)
         if (threadShows) readCursor()
     }
     // A layout chosen in Settings or the palette, also the one in use: its pane shows, open.
@@ -1406,15 +1417,15 @@ AppFrame {
         paneMotion.finish()
         if (!compact) navigation.hasPage = false
         fullView = false
-        paneOpen = true
+        paneOpen = paneOpens
         readingPaneRequested(value)
     }
     // The palette's commands for the pane. A compact window has none.
     function paneItems() {
         if (compact) return []
-        const items = [readerSlot
-            ? {id: "togglePane", label: paged ? qsTr("Back to list") : qsTr("Close pane"), icon: paged ? "chevron-left" : "x", kbd: Keymap.hint("mail.togglePane"), run: () => togglePane()}
-            : {id: "togglePane", label: paged ? qsTr("Open thread") : qsTr("Open pane"), icon: "sidebar", kbd: Keymap.hint("mail.togglePane"), run: () => togglePane()}]
+        const items = readerSlot
+            ? [{id: "togglePane", label: paged ? backText : qsTr("Close pane"), icon: paged ? "chevron-left" : "x", kbd: Keymap.hint("mail.togglePane"), run: () => togglePane()}]
+            : paneOpens ? [{id: "togglePane", label: paged ? qsTr("Open thread") : qsTr("Open pane"), icon: "sidebar", kbd: Keymap.hint("mail.togglePane"), run: () => togglePane()}] : []
         if (fullViewAvailable) items.push({id: "toggleFullView", label: fullView ? qsTr("Exit full view") : qsTr("Full view"), icon: fullView ? "minimize" : "maximize",
                                            kbd: Keymap.hint("mail.toggleFullView"), run: () => toggleFullView()})
         items.push(readingPane === "right"
@@ -1766,7 +1777,7 @@ AppFrame {
         property alias sidebarWidth: root.sidebarWidth
         property alias chatsWidth: root.chatsWidth
         property string lastChat
-        // The pane and the sidebar of Classic, while chat mode is on: { pane, sidebar }.
+        // The look of Classic, while chat mode is on: { pane, sidebar, full }.
         property var classicLook: ({})
         property alias paneOpen: root.paneOpen
         property alias fullView: root.fullView
@@ -2142,7 +2153,8 @@ AppFrame {
     // Focus: Esc that the search field does not use (no query) and a click on an empty area move
     // the keyboard focus to the list, out of the field.
     // With threads checked, Esc first closes an opened thread (back to the summary), then
-    // clears the checks; menus and the palette close themselves first.
+    // clears the checks; menus and the palette close themselves first. In a chat it closes the
+    // thread, as it goes back from the thread page.
     Keys.onEscapePressed: event => {
         if (!mailContentActive) { event.accepted = false; return }
         if (compact && page === 0) { showPage(lastMailPage); return }
@@ -2151,6 +2163,7 @@ AppFrame {
             if (readerPaged) showPage(1)
         }
         else inbox.clearChecked()
+        if (chatActive && !paged && paneOpen) closePane()
         root.focusList()
     }
     TapHandler {
@@ -2498,11 +2511,15 @@ AppFrame {
     }
     // The list's end (artboard OldMail, old-mail.md Part 1).
     readonly property var listEnd: JSON.parse(inbox.listEndJson || "{}")
-    // J on the last row: the cursor moves to the first older row when it arrives.
+    // The step past the last row: the cursor moves to the first older row when it arrives.
     property bool nextWaits: false
     // Older threads can still come after the last row.
     readonly property bool moreThreads: !draftsView && !inbox.searching && ["", "loading"].includes(listEnd.state ?? "")
-    function next() {
+    // J and K, and the arrows of the thread page, go down and up on the screen: the newest thread is
+    // at the top of a list and at the bottom of a chat. The first step in a chat takes the newest.
+    function next() { chatActive && list.currentIndex >= 0 ? stepNewer() : stepOlder() }
+    function previous() { chatActive ? stepOlder() : stepNewer() }
+    function stepOlder() {
         const v = list.listView
         if (v.currentIndex < v.count - 1 || v.count === 0) {
             v.incrementCurrentIndex()
@@ -2513,7 +2530,7 @@ AppFrame {
             inbox.loadMore()
         }
     }
-    function previous() {
+    function stepNewer() {
         const v = list.listView
         if (v.currentIndex <= 0) return
         v.decrementCurrentIndex()
@@ -2525,9 +2542,15 @@ AppFrame {
         function onRowsInserted(parent, first, last) {
             if (root.nextWaits && first > list.currentIndex) {
                 root.nextWaits = false
-                list.currentIndex = first
-                root.cursorMoved()
-                list.listView.positionViewAtIndex(first, ListView.Contain)
+                // The view has the new rows a turn later: before that they would push the cursor on.
+                const thread = inbox.threadId(first)
+                Qt.callLater(() => {
+                    const row = inbox.rowOf(thread)
+                    if (row < 0) return
+                    list.currentIndex = row
+                    root.cursorMoved()
+                    root.revealRow(row)
+                })
             }
         }
     }
@@ -2681,6 +2704,7 @@ AppFrame {
             readerPad: Math.max(root.tight ? 24 : 40, Math.floor((width - Theme.readerColumnMax) / 2))
             buttonsRoom: root.below ? 0 : WindowFrame.buttonsRoom
             back: root.paged
+            backText: root.backText
             closable: !root.paged
             fullViewAvailable: root.fullViewAvailable
             fullView: root.fullView
@@ -2869,13 +2893,16 @@ AppFrame {
         // The reader page lays out again when it shows.
         onVisibleChanged: place()
         toolbar.back: root.paged
+        toolbar.backText: root.backText
         toolbar.closable: !root.paged
         toolbar.fullViewAvailable: root.fullViewAvailable
         toolbar.fullView: root.fullView
         toolbar.buttonsRoom: root.below ? 0 : WindowFrame.buttonsRoom
         toolbar.steps: root.paged && !root.compact && !root.draftsView
-        toolbar.canStepBack: list.currentIndex > 0
-        toolbar.canStepOn: list.currentIndex < list.listView.count - 1 || root.moreThreads
+        toolbar.canStepBack: root.chatActive ? canStepOlder : canStepNewer
+        toolbar.canStepOn: root.chatActive ? canStepNewer : canStepOlder
+        readonly property bool canStepNewer: list.currentIndex > 0
+        readonly property bool canStepOlder: list.currentIndex < list.listView.count - 1 || root.moreThreads
         stack.instantMotion: root.paged
         stack.menusOpen: !root.mailContentActive || actions.menusOpen || root.globalMenusOpen || compose.sheet.visible
         stack.replyMessage: compose.replyMessage

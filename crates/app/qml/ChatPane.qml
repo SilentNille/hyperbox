@@ -221,17 +221,34 @@ Item {
                     root.checkEnd()
                 }
                 onContentHeightChanged: root.checkEnd()
-                onWidthChanged: root.hold(true)
+                onWidthChanged: {
+                    moved = null
+                    root.hold(true)
+                }
                 // A view that gets lower (the reader opens under it, a banner shows) hides the oldest
                 // messages, not the newest. Qt moves contentY for it, but still with the limits of
                 // the old height, so at the newest message nothing moves.
                 property real placedHeight: 0
                 property real edge: 0
+                // The edge before a lower view moved to show the chosen message, and after it: when
+                // the reader under it closes and nobody scrolled, the messages go back there.
+                property var moved: null
+                function shows(item, edge, height) { return item !== null && item.y < edge && item.y + item.height > edge - height }
                 onHeightChanged: {
-                    const chosen = currentItem && currentItem.y < edge && currentItem.y + currentItem.height > edge - placedHeight
+                    const chosen = shows(currentItem, edge, placedHeight)
+                    const from = moved && Math.abs(moved.to - edge) < 1 ? moved.from : edge
+                    const back = from !== edge && height > placedHeight && shows(currentItem, from, height)
+                    if (back) {
+                        edge = from
+                        moved = null
+                    }
                     placedHeight = height
                     contentY = edge - height
-                    if (chosen) Qt.callLater(root.reveal, currentIndex)
+                    if (chosen && !back) Qt.callLater(showChosen, from)
+                }
+                function showChosen(from) {
+                    root.reveal(currentIndex)
+                    moved = from !== edge ? { from, to: edge } : null
                 }
                 onActiveFocusChanged: {
                     keyed = activeFocus && !quiet
@@ -618,7 +635,11 @@ Item {
         rows.forceActiveFocus(reason)
         rows.keyed = !rows.quiet
     }
-    function reveal(index) { rows.positionViewAtIndex(index, ListView.Contain) }
+    function reveal(index) {
+        rows.positionViewAtIndex(index, ListView.Contain)
+        // Rows that just changed still go to their places: the message shows after that too.
+        if (held) held.revealed = true
+    }
     // A chat opens at its newest message.
     function showNewest() {
         scroller.halt()
@@ -663,7 +684,11 @@ Item {
         rows.forceLayout()
         for (const entry of entries()) entry.settle()
         rows.forceLayout()
-        if (was.newest) return rows.positionViewAtBeginning()
+        if (was.newest) {
+            rows.positionViewAtBeginning()
+            if (was.revealed) reveal(currentIndex)
+            return
+        }
         // A thread that a reply moved went another way than the rest, so the usual way is the one
         // that keeps its place. The model tells one row that goes up as many that go down.
         const left = was.shown.map(e => ({ row: model.rowOf(e.thread), by: model.rowOf(e.thread) - e.index, under: e.under })).filter(e => e.row >= 0)
