@@ -12,12 +12,12 @@ use crate::contract::model::{AccountId, Address, ThreadId, Timestamp};
 pub struct ChatThread {
     pub id: ThreadId,
     pub account: AccountId,
-    /// The newest Message's date.
+    /// The newest Message's date. A draft and a deleted Message do not count.
     pub date: Timestamp,
     pub unread: bool,
     /// Every Message is automated.
     pub automated: bool,
-    /// The newest Message's snippet and sender.
+    /// The snippet and the sender of the same Message.
     pub snippet: String,
     pub last_from: Address,
     /// The first Message that is not a draft: who wrote it, and its To and Cc. Bcc is not here:
@@ -192,6 +192,13 @@ impl Book {
         found.into_iter().map(|t| t.id).collect()
     }
 
+    /// The unread Threads of the chat `key`, newest first.
+    pub fn unread(&self, key: &str) -> Vec<ThreadId> {
+        let mut found = self.threads(key);
+        found.retain(|id| self.threads[id].unread);
+        found
+    }
+
     /// The chat that holds the Thread.
     pub fn chat_of(&self, thread: ThreadId) -> Option<String> {
         self.threads.get(&thread).map(|t| self.key_of(t))
@@ -311,6 +318,22 @@ mod tests {
             ]
         );
         assert_eq!(b.chats()[1].section, Section::Groups);
+    }
+
+    #[test]
+    fn a_chat_names_its_unread_threads() {
+        let unread = |id, from: Address| ChatThread {
+            unread: true,
+            ..thread(id, from, &[me()])
+        };
+        let b = book(vec![
+            unread(1, lina()),
+            thread(2, lina(), &[me()]),
+            unread(3, lina()),
+            unread(4, omar()),
+        ]);
+        assert_eq!(b.unread("1/p/lina@example.com"), [ThreadId(3), ThreadId(1)]);
+        assert!(b.unread("1/p/nobody@example.com").is_empty());
     }
 
     #[test]

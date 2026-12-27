@@ -27,7 +27,7 @@ Hyperbox can list the chats of each account and the threads of each chat.
   - A deleted mail with an unsent draft of an answer is in no chat. The demo's way to read showed it, the store file's did not: fixed, with a test.
   - The model part of T-006 came along, because it gives "the threads of each chat": `ThreadListModel.setChat` and the roles of the first message. An archived thread stays in its chat.
   - `ChatList.qml` and `ChatPane.qml` are compiled into the app, but nothing shows them yet. Classic makes no `ChatBook`, so it reads nothing more.
-- Open, for T-005 and T-009: an unsent draft of an answer that is a thread's newest message gives the chat its line and time, as in the classic list.
+- Open, for T-005 and T-009: an unsent draft of an answer that is a thread's newest message gives the chat its line and time, as in the classic list. T-005 decided it: the draft changes neither.
 - Tests, last run on the final code (after it only a comment changed):
   - `fmt` passed. clippy of core, store and app: stops at `collapsible_if` in `crates/desktop` (T-019), passes with that lint allowed.
   - Rust, core, store and app: 920 tests, 918 passed, 1 failed (`a_huge_file_stops_the_session`, T-019), 1 timed out: `qml_tests`, which runs every QML test and hit nextest's limit of 120 s. The QML run below takes its place.

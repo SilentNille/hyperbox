@@ -3,8 +3,8 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001, T-002, T-003, T-004, T-017, T-018.
-- T-005 to T-007: `ChatList.qml` and `ChatPane.qml` are drafts, compiled into the app but never shown. Their wiring is `patch_shell.py`, never run in the app. Until it is in, Chat shows the same window as Classic.
+- Done, merged, pushed: T-001 to T-005, T-017, T-018.
+- T-006 and T-007: `ChatPane.qml` is a draft, compiled into the app but never shown. Its wiring is `patch_shell.py`, never run in the app. Until it is in, a chat shows its threads in the normal thread list (`ThreadListModel.setChat`).
 - T-008 to T-016: not started.
 
 ## Running things on this Mac
@@ -19,21 +19,26 @@ What the first session knew and had not merged. Read only the part for your tick
 - `cargo-nextest`, `sccache`, `icu4c` and Qt 6.12.0 are installed.
 
 ## The patch script
-`patch_shell.py` (T-005 to T-007) runs from the repo root, changes files by exact text and stops if a text is not there exactly once. A dry run on the tree of T-004 applied it; **the result was never compiled**.
-- The setting is in the code (T-004): `AppShell.chatMode` follows it. The patch adds the rest of the AppShell wiring, and fixes in ChatList, ChatPane and `chat_book.rs` (`unreadIn`). It calls `Book::unread(key) -> Vec<ThreadId>` (the chat's unread threads), which **still has to be written** in `crates/core/src/chats.rs`.
-- It holds several tickets at once: split the result into the ticket commits, or take T-005 to T-007 on one build, and say so in the Logs.
+`patch_shell.py` (T-006 and T-007) runs from the repo root, changes files by exact text and stops if a text is not there exactly once. On a copy of the tree of T-005 it applies and both files parse; **the result was never shown**.
+- It puts `ChatPane` over the list, gives it the keyboard (`listFocus`), turns off the selection keys in a chat, and gives the chat half of the window beside a thread. `Book::unread` and `ChatBook.unreadIn` are in the code and wait for "Mark all as read".
+- With `ChatPane` in, the list's own chat title, account and "Choose a chat" (`noChat`) show only behind it or in a search: check which of them stay.
+
+## What T-005 made for the next tickets
+- `AppShell`: `chatsShown`, `chatKey`, `chat` (the chosen chat or null, at once after a click), `chatAccount`, `chatList` (`nameOf(chat)`), `openChat(key, thread)`, `showChat(key)`, `showFolders(shown)`. With no chat chosen the model gets the key `none`, or it would show the Inbox.
+- `applyChats` keeps Classic's pane and sidebar in `windowSettings.classicLook` and gives them back.
+- `tst_ChatList` walks through all of it; `crates/app/tests/capture/ChatsApp.qml` takes 16 states by file name.
 
 ## What T-003 made for the next tickets
 - `ChatBook` (QML): `json` with the three sections, `setView(account, filter, limit)`, `setCurrent(key)` and `currentJson`, `chatOf(thread)`, `loading`, `error`. It reads nothing before the first one is made.
 - `ThreadListModel.setChat(key)`: the list shows the chat's threads, with the roles `openerFrom/Email/Date/Text/Own` (the first message). An empty key gives the mailbox back. An archived thread stays in its chat.
 - `tst_ChatBook.qml` shows both in use.
 
-## T-005 to T-007, decisions in the patch
-- `ChatList` takes the sidebar's place and `ChatPane` lies over `ListPane`, whose model, cursor and geometry go on working; both are in Loaders, so Classic makes neither and starts no reads.
-- A medium window keeps the chats docked, and the chat and its thread take turns (`chatNarrow`). Compact pages: 0 chats, 1 chat, 2 thread.
+## T-006 and T-007, decisions in the patch
+- `ChatPane` lies over `ListPane`, whose model, cursor and geometry go on working. It is in a Loader, so Classic does not make it.
+- Pages of a narrow window: 0 chats, 1 chat, 2 thread. In a medium window (`chatNarrow`) the chat and its thread take turns.
 - Opening a chat chooses no thread and closes the pane, so E or Delete never hits a thread nobody sees chosen. A click opens the pane, with no pane motion (it would draw list rows).
-- A search or its focused field shows the classic list; other mailboxes switch to the folders (`chatFolders`), with a "Chats" button back. The last chat is kept in `window/lastChat`.
-- To check: the ADR's read rule, history back and forward, notifications, all three window widths, islands and bottom layouts, focus with F6, leaving Chat gives Classic back.
+- A search or its focused field shows the classic list.
+- To check again with `ChatPane` in: the ADR's read rule, history, notifications, all three window widths, islands and bottom layouts, focus with F6.
 - Classic must equal the baseline captures.
 
 ## Later tickets

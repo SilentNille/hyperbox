@@ -1,0 +1,114 @@
+import QtCore
+import QtQuick
+import QtTest
+import Hyperbox
+import Hyperbox.Ui
+import "../../../ui/tests/support"
+
+// Captures of chat mode (docs/adr/0031) on the real window (Main.qml) in the demo. The out file's
+// name picks the state, the theme, the style and the window size:
+//   hb capture crates/app/tests/capture/ChatsApp.qml <dir>/chat-dark-classic-1440x900.png 1440 900 dark
+// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), hover,
+// pressed, focus, automated (the section open), account (one account's chats), filter, nomatch, folders, loading,
+// nomail, long (long names and lines), many (hundreds of chats, at the end of People).
+Item {
+    id: test
+    readonly property bool busy: true
+    property int timeout: 30000
+    readonly property var args: Qt.application.arguments.filter(a => !a.startsWith("-qmljsdebugger="))
+    readonly property string out: args[2]
+    readonly property var parts: out.split("/").pop().match(/^(\w+)-(dark|light)-(classic|islands|inverted)-(\d+)x(\d+)\.png$/)
+    readonly property string state: parts[1]
+    readonly property var main: mainLoader.item
+
+    Settings { id: look; location: AppInfo.settingsFile; category: "appearance" }
+    Settings { id: place; location: AppInfo.settingsFile; category: "window" }
+    Component.onCompleted: {
+        look.setValue("mode", parts[2])
+        look.setValue("theme", "hyperbox")
+        look.setValue("layout", parts[3])
+        look.setValue("readingPane", "right")
+        look.setValue("mailView", "chat")
+        place.setValue("lastChat", "")
+        place.setValue("lastMailbox", undefined)
+        look.sync()
+        place.sync()
+        mainLoader.active = true
+    }
+    Loader {
+        id: mainLoader
+        active: false
+        sourceComponent: Main { width: Number(test.parts[4]); height: Number(test.parts[5]) }
+    }
+    LayoutAudit { id: audit }
+    TestEvent { id: input }
+
+    property var shell: null
+    readonly property var chats: shell?.chatList ?? null
+    function find(item, match) {
+        if (!item || !item.visible) return null
+        if (match(item)) return item
+        for (const child of item.children) {
+            const found = find(child, match)
+            if (found) return found
+        }
+        return null
+    }
+    function row(name) { return find(chats.listView, c => c.objectName === "chatRow" && c.fullName.startsWith(name)) }
+    function click(item) { input.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1) }
+    function fake(section, names, more = {}) {
+        const now = Format.now / 1000
+        return names.map((n, i) => Object.assign({ key: "1/p/" + section + i, account: shell.accounts[i % shell.accounts.length].id, section,
+            people: n.split("+").map(p => ({ name: p, email: p.toLowerCase().replace(/ /g, ".") + "@example.com" })), date: now - i * i * 2400,
+            unread: [0, 3, 0, 0, 1240][i % 5], snippet: "Can we move the review to Thursday? The room is free after lunch and everyone can come.", own: i % 4 === 2, last: n.split("+")[0] }, more))
+    }
+    function part(chats, total = chats.length) { return { total, unread: 4, chats } }
+    function open() {
+        const none = part([])
+        if (["chat", "thread", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
+        else if (state === "group") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
+        else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
+        else if (state === "account") shell.chooseAccount(1)
+        else if (state === "filter") { chats.search.input.forceActiveFocus(); chats.search.text = "li" }
+        else if (state === "nomatch") { chats.search.input.forceActiveFocus(); chats.search.text = "zzz" }
+        else if (state === "folders") shell.showFolders(true)
+        else if (state === "loading" || state === "nomail") {
+            chats.syncing = state === "loading"
+            chats.sections = { people: none, groups: none, automated: none }
+        } else if (state === "long") {
+            const long = ["Prof. Dr. Maximiliane Katharina von Hohenberg-Lichtenstein", "averylongmailboxnamewithnospaces.and.more", "Li"]
+            chats.sections = { people: part(fake("people", long)), groups: part(fake("groups", ["Alexandria Montgomery+Bartholomew Featherstonehaugh+Constantine Papadopoulos+Dorothea Winterbottom", "Al+Bo"])), automated: none }
+        } else if (state === "many") {
+            const names = Array.from({ length: 60 }, (_, i) => "Person Number" + (i + 1))
+            chats.sections = { people: part(fake("people", names), 480), groups: part(fake("groups", names.slice(0, 20).map(n => n + "+Omar Said")), 90), automated: none }
+        }
+    }
+    property real since: 0
+    function rested(ms) { return Date.now() - since > ms }
+    StepDriver {
+        windows: test.main ? [test.main] : []
+        interval: 100
+        timeout: 12000
+        steps: [
+            { what: "the chats", until: () => {
+                  test.shell = test.main ? test.find(test.main.contentItem, i => i.compose !== undefined && i.openGlobalMore !== undefined) : null
+                  return !!test.chats && ["people", "groups", "automated"].every(s => test.chats.sections[s].total > 0)
+              }, then: () => test.since = Date.now() },
+            { what: "all mail is in", until: () => test.rested(1200), then: () => { test.since = Date.now(); test.open() } },
+            { what: "the state", until: () => test.rested(700), then: () => {
+                  test.since = Date.now()
+                  if (test.state === "thread") test.click(test.shell.listPane.listView.itemAtIndex(0))
+                  else if (test.state === "hover") input.mouseMove(test.row("Omar"), 90, 20, -1, Qt.NoButton, Qt.NoModifier)
+                  else if (test.state === "pressed") input.mousePress(test.row("Omar"), 90, 20, Qt.LeftButton, Qt.NoModifier, -1)
+                  else if (test.state === "focus") {
+                      test.chats.focusCurrent()
+                      input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+                  } else if (test.state === "many") test.chats.listView.contentY = 3300
+              } },
+            { what: "at rest", until: () => test.rested(1600), then: () => {
+                  audit.run(test.main, null)
+                  test.main.contentItem.grabToImage(image => { image.saveToFile(test.out); Qt.exit(0) })
+              } }
+        ]
+    }
+}

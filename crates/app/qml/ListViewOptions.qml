@@ -19,7 +19,8 @@ Item {
     signal previewsRequested(bool on)
 
     // The mailbox: one view each ("-1/inbox/", "3/folder/Travel").
-    readonly property string key: [shell.scope, shell.mailbox, shell.folder].join("/")
+    // A chat always shows all of its threads: nothing saves a view for it.
+    readonly property string key: shell.chatsShown ? "chat" : [shell.scope, shell.mailbox, shell.folder].join("/")
     // A list of one account has no Account grouping.
     readonly property bool oneAccount: shell.scope >= 0 || shell.singleAccount
     // Sent and Drafts rows show recipients: Sender reads Recipient.

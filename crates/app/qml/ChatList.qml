@@ -14,140 +14,261 @@ Item {
     property real account: -1
     // The accounts of the shell: [{ id, name, tone, address }].
     property var accounts: []
+    // The key of the chat on show; empty without one.
     property string current
+    // An account is in its first sync: chats are on their way.
+    property bool syncing: false
+    // The narrow window's first page: the list fills the space beside the rail.
+    property bool fill: false
     property Component photoResolver: null
-    property bool showAutomated: true
+    readonly property int islandGap: Theme.islands ? 6 : 0
     readonly property alias listView: rows
     readonly property alias search: search
     readonly property alias book: book
 
     signal chatActivated(string key)
-    signal foldersRequested()
     signal composeRequested()
 
-    function focusCurrent(reason = Qt.TabFocusReason) { rows.forceActiveFocus(reason) }
-    // The name of a chat (`Chat` of hyperbox_core::chats).
-    function nameOf(chat) {
-        const names = chat.people.map(p => p.name || p.email)
-        if (names.length > 0) return names.join(", ")
-        return qsTr("Notes to yourself")
+    // The chat on show (`Chat` of hyperbox_core::chats), also while the list does not hold it; null
+    // without one. The list has a chat that was just clicked before the book has read it.
+    readonly property var currentChat: {
+        if (current === "") return null
+        const read = book.currentJson ? JSON.parse(book.currentJson) : null
+        if (read?.key === current) return read
+        for (const part of [sections.people, sections.groups, sections.automated]) {
+            const found = part.chats.find(c => c.key === current)
+            if (found) return found
+        }
+        return null
+    }
+    function namesOf(chat) { return chat.people.map(p => p.name || p.email) }
+    // The name of a chat, with every person in full.
+    function nameOf(chat) { return namesOf(chat).join(", ") || qsTr("Notes to yourself") }
+    // In the list a group has first names, so more of its people show.
+    function shortNameOf(chat) { return chat.people.length > 1 ? namesOf(chat).map(firstName).join(", ") : nameOf(chat) }
+    function firstName(name) { return name.split(" ")[0].replace(/,$/, "") }
+    function line(chat) {
+        const words = chat.snippet || qsTr("No text")
+        if (chat.own) return qsTr("You: %1").arg(words)
+        return chat.section === "groups" ? firstName(chat.last) + ": " + words : words
+    }
+    // The keyboard goes to the chat on show, else to the first one.
+    function focusCurrent(reason = Qt.TabFocusReason) {
+        aim()
+        // Set first: a list that waits for its chats takes the focus later.
+        rows.quiet = reason === Qt.OtherFocusReason || reason === Qt.MouseFocusReason
+        rows.forceActiveFocus(reason)
+        rows.keyed = !rows.quiet
+    }
+    function aim() {
+        let at = -1
+        for (let i = chatRows.count - 1; i >= 0; --i) {
+            const row = chatRows.get(i)
+            if (row.kind !== "chat") continue
+            at = i
+            if (row.chat === root.current) break
+        }
+        if (at >= 0) rows.currentIndex = at
     }
 
-    property int limit: 100
+    function reveal(section) {
+        for (let i = 0; i < chatRows.count; ++i) {
+            if (chatRows.get(i).entryKey !== "section:" + section) continue
+            rows.positionViewAtIndex(Math.min(i + 4, chatRows.count - 1), ListView.Contain)
+            rows.positionViewAtIndex(i, ListView.Contain)
+        }
+    }
+
+    // The newest chats of each section, so that Groups and Automated stay near; "Show more" adds.
+    readonly property int firstLimit: 20
+    property int limit: firstLimit
     // People and groups start open, automated mail does not. A filter opens all.
     property var closed: ({ automated: true })
-    readonly property var sections: JSON.parse(book.json)
-    readonly property bool nothing: !sections.people.total && !sections.groups.total && !(showAutomated && sections.automated.total)
+    // Captures give their own.
+    property var sections: JSON.parse(book.json)
+    readonly property bool nothing: !sections.people.total && !sections.groups.total && !sections.automated.total
+    // The chats on show answer a filter: the book reads on another thread, after the typing.
+    property bool filtered: false
 
-    ChatBook { id: book }
-    function applyView() { book.setView(account, search.text, limit) }
-    onAccountChanged: { limit = 100; applyView() }
-    onLimitChanged: applyView()
-    onCurrentChanged: book.setCurrent(current)
-    Component.onCompleted: { applyView(); book.setCurrent(current) }
-
-    function toggle(section) { closed = Object.assign({}, closed, { [section]: !closed[section] }) }
-    function line(chat) {
-        if (chat.own) return qsTr("You: %1").arg(chat.snippet)
-        return chat.section === "groups" ? chat.last.split(" ")[0] + ": " + chat.snippet : chat.snippet
+    ChatBook {
+        id: book
+        onJsonChanged: root.filtered = search.text.trim() !== ""
     }
+    function applyView() { book.setView(account, search.text, limit) }
+    onAccountChanged: {
+        limit = firstLimit
+        applyView()
+        rows.positionViewAtBeginning()
+    }
+    onLimitChanged: applyView()
+    onCurrentChanged: {
+        book.setCurrent(current)
+        aim()
+    }
+    Component.onCompleted: {
+        applyView()
+        book.setCurrent(current)
+    }
+    // Esc in the empty filter: to the chats.
+    Keys.onEscapePressed: event => {
+        event.accepted = search.input.activeFocus
+        if (event.accepted) focusCurrent()
+    }
+
     KeyedListModel {
         id: chatRows
         entries: {
             const made = []
             const labels = { people: qsTr("People"), groups: qsTr("Groups"), automated: qsTr("Automated") }
-            for (const section of ["people", "groups"].concat(root.showAutomated ? ["automated"] : [])) {
+            const row = (key, kind, section, more) => Object.assign({ entryKey: key, kind, section, chat: "", open: true, name: "", fullName: "",
+                line: "", date: 0, unread: 0, accountId: -1, people: 0, face: "", email: "", otherFace: "", otherEmail: "" }, more)
+            for (const section of ["people", "groups", "automated"]) {
                 const part = root.sections[section]
                 if (part.total === 0) continue
-                const open = search.text !== "" || !root.closed[section]
-                const row = { entryKey: "section:" + section, chat: "", section, open, name: labels[section], line: "",
-                              date: 0, unread: part.unread, email: "", accountId: -1, group: false }
-                made.push(row)
+                const open = root.filtered || !root.closed[section]
+                made.push(row("section:" + section, "section", section, { open, name: labels[section], unread: part.unread }))
                 if (!open) continue
                 for (const chat of part.chats)
-                    made.push({ entryKey: chat.key, chat: chat.key, section, open: true, name: root.nameOf(chat), line: root.line(chat),
-                                date: chat.date, unread: chat.unread, email: chat.people[0]?.email ?? "", accountId: chat.account,
-                                group: section === "groups" })
+                    made.push(row(chat.key, "chat", section, {
+                        chat: chat.key, name: root.shortNameOf(chat), fullName: root.nameOf(chat), line: root.line(chat),
+                        date: chat.date, unread: chat.unread, accountId: chat.account, people: chat.people.length,
+                        face: chat.people[0]?.name || (chat.people[0]?.email ?? ""), email: chat.people[0]?.email ?? "",
+                        otherFace: chat.people[1]?.name || (chat.people[1]?.email ?? ""), otherEmail: chat.people[1]?.email ?? "" }))
+                if (part.total > part.chats.length)
+                    made.push(row("more:" + section, "more", section, { name: qsTr("Show more") }))
             }
             return made
         }
     }
 
+    // A person's photo, else the initials.
+    component Face: Avatar {
+        id: face
+        property real accountId: -1
+        property string email
+        photoSource: photo.item?.source ?? ""
+        Loader {
+            id: photo
+            active: face.visible && face.email !== "" && root.photoResolver !== null
+            sourceComponent: root.photoResolver
+            onLoaded: {
+                item.accountId = Qt.binding(() => face.accountId)
+                item.email = Qt.binding(() => face.email)
+            }
+        }
+    }
+
+    // The sidebar's ground (Sidebar.qml).
+    Rectangle {
+        anchors { fill: parent; topMargin: root.islandGap; bottomMargin: root.islandGap; rightMargin: root.islandGap }
+        radius: Theme.islands ? Theme.radiusMd : 0
+        color: Theme.islands ? Theme.island : Theme.navGround
+    }
+    Separator {
+        visible: !Theme.islands && !root.fill
+        vertical: true
+        anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+    }
     ColumnLayout {
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: root.islandGap; bottomMargin: root.islandGap; rightMargin: root.islandGap }
+        opacity: Theme.islands ? 1 : Theme.navOpacity
         spacing: 0
 
+        // As the sidebar's header: what the panel shows, and of which accounts.
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 10
-            Layout.topMargin: 12
-            Layout.bottomMargin: 8
-            spacing: 2
-            Label {
+            Layout.leftMargin: 18
+            Layout.rightMargin: 12
+            Layout.topMargin: 14
+            Layout.bottomMargin: 10
+            spacing: 8
+            ColumnLayout {
                 Layout.fillWidth: true
-                style: Theme.text.subtitle
-                color: Theme.fg
-                elide: Text.ElideRight
-                text: qsTr("Chats")
-                Accessible.role: Accessible.Heading
-            }
-            IconButton {
-                objectName: "chatFolders"
-                size: "sm"
-                onNav: true
-                icon.name: "folder"
-                text: qsTr("Show folders")
-                onClicked: root.foldersRequested()
+                spacing: 0
+                Label {
+                    Layout.fillWidth: true
+                    style: Theme.text.subtitle
+                    elide: Text.ElideRight
+                    text: qsTr("Chats")
+                    Accessible.role: Accessible.Heading
+                }
+                Label {
+                    objectName: "chatsScope"
+                    visible: root.accounts.length > 1
+                    Layout.fillWidth: true
+                    style: Theme.text.caption
+                    color: Theme.fgSubtle
+                    elide: Text.ElideRight
+                    text: root.accounts.find(a => a.id === root.account)?.name ?? qsTr("All accounts")
+                }
             }
             IconButton {
                 objectName: "chatCompose"
-                size: "sm"
                 onNav: true
                 icon.name: "pencil"
-                text: qsTr("New message")
+                text: qsTr("Compose")
+                kbd: Keymap.hint("mail.compose")
                 onClicked: root.composeRequested()
             }
         }
         SearchField {
             id: search
             objectName: "chatFilter"
+            // Nothing to filter before the first chat.
+            visible: !root.nothing || root.filtered || text !== ""
             Layout.fillWidth: true
-            Layout.leftMargin: 10
-            Layout.rightMargin: 10
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
             Layout.bottomMargin: 8
+            clearable: true
             placeholderText: qsTr("Find a chat")
-            onTextChanged: root.applyView()
+            onTextChanged: {
+                root.applyView()
+                rows.positionViewAtBeginning()
+            }
             input.Keys.onDownPressed: root.focusCurrent()
+            // Enter opens the first chat found.
+            input.onAccepted: {
+                for (let i = 0; i < chatRows.count; ++i)
+                    if (chatRows.get(i).kind === "chat") return root.chatActivated(chatRows.get(i).chat)
+            }
         }
         ListView {
             id: rows
+            // The keys move the cursor, so its ring shows; not after a click.
+            property bool keyed: false
+            // The app or a click moved the focus here, not a key. It holds while another window is in front.
+            property bool quiet: false
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: !root.nothing
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            leftMargin: 6
-            rightMargin: 6
+            // The wheel and the touchpad scroll it, a drag of the mouse does not (ListPane).
+            acceptedButtons: Qt.NoButton
+            leftMargin: 8
+            rightMargin: 8
             bottomMargin: 8
-            spacing: 1
+            spacing: 2
             model: chatRows
             reuseItems: true
+            highlightMoveDuration: 0
             keyNavigationEnabled: true
-            focusPolicy: Qt.TabFocus
+            activeFocusOnTab: true
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Chats")
+            onActiveFocusChanged: {
+                keyed = activeFocus && !quiet
+                if (!activeFocus && Window.active) quiet = false
+            }
             Keys.onPressed: event => {
+                keyed = true
+                quiet = false
                 if (event.key === Qt.Key_Home) currentIndex = 0
                 else if (event.key === Qt.Key_End) currentIndex = count - 1
-                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) currentItem?.activate()
+                else if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)) currentItem?.activate()
                 else return
                 event.accepted = true
-            }
-            // Within 200 px of the end: more chats of each section.
-            onContentYChanged: {
-                const more = Object.values(root.sections).some(part => part.total > part.chats.length)
-                if (more && height > 0 && contentY + height > contentHeight - 200) root.limit += 100
             }
             WheelScroller { flickable: rows }
             T.ScrollBar.vertical: ScrollBar {}
@@ -155,79 +276,139 @@ Item {
             delegate: T.ItemDelegate {
                 id: row
                 required property int index
+                required property string kind
                 required property string chat
                 required property string section
                 required property bool open
                 required property string name
+                required property string fullName
                 required property string line
                 required property double date
                 required property int unread
-                required property string email
                 required property double accountId
-                required property bool group
-                readonly property bool head: chat === ""
-                readonly property bool shown: !head && chat === root.current
-                readonly property var owner: root.accounts.find(a => a.id === accountId) ?? null
+                required property int people
+                required property string face
+                required property string email
+                required property string otherFace
+                required property string otherEmail
+                readonly property bool isChat: kind === "chat"
+                readonly property bool shown: isChat && chat === root.current
+                readonly property var owner: root.account < 0 && root.accounts.length > 1 ? root.accounts.find(a => a.id === accountId) ?? null : null
                 function activate() {
-                    if (head) root.toggle(section)
-                    else root.chatActivated(chat)
+                    if (isChat) root.chatActivated(chat)
+                    else if (kind === "more") root.limit += 50
+                    // A filter shows every section open.
+                    else if (!root.filtered) {
+                        root.closed = Object.assign({}, root.closed, { [section]: open })
+                        // A section at the foot of the list opens into view.
+                        if (!root.closed[section]) Qt.callLater(root.reveal, section)
+                    }
                 }
-                objectName: head ? "chatSection" : "chatRow"
-                width: ListView.view.width - 12
-                height: head ? 32 : 54
+                objectName: isChat ? "chatRow" : kind === "more" ? "chatMore" : "chatSection"
+                width: ListView.view.width - 16
+                height: isChat ? 60 : 32
+                padding: 0
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
                 onClicked: {
+                    rows.quiet = true
+                    rows.keyed = false
+                    rows.forceActiveFocus(Qt.MouseFocusReason)
                     rows.currentIndex = index
                     activate()
                 }
-                Accessible.role: head ? Accessible.Button : Accessible.ListItem
-                Accessible.name: head ? name : (unread > 0 ? qsTr("%n unread. ", "", unread) : "") + name + ", " + line
+                Accessible.role: isChat ? Accessible.ListItem : Accessible.Button
+                Accessible.name: !isChat ? name : (unread > 0 ? qsTr("%1 unread").arg(unread) + ", " : "") + fullName
+                    + (owner ? ", " + owner.name : "") + ", " + line
                 Accessible.selected: shown
+
+                readonly property color fillColor: down ? (Theme.islands ? Theme.surfacePressed : Theme.navPressed)
+                    : shown ? (Theme.islands ? Theme.surfaceSelected : Theme.navSelected)
+                    : hovered && (isChat || !root.filtered) ? (Theme.islands ? Theme.surfaceHover : Theme.navHover) : "transparent"
                 background: Rectangle {
                     radius: Theme.radiusMd
-                    color: row.down ? Theme.navPressed : row.shown ? Theme.navSelected : row.hovered ? Theme.navHover : "transparent"
-                    FocusRing { visible: rows.activeFocus && row.ListView.isCurrentItem; radius: parent.radius }
+                    color: row.fillColor
+                    StateFade on color { instant: () => row.hovered || row.down || row.shown }
+                    FocusRing {
+                        // A section's head can be the first row: its ring stays in the row, or the list cuts it.
+                        anchors.margins: row.isChat ? 0 : 4
+                        visible: rows.activeFocus && rows.keyed && row.ListView.isCurrentItem
+                        radius: parent.radius
+                    }
                 }
                 contentItem: Item {
+                    // A section's head, or the way to its older chats.
                     RowLayout {
-                        visible: row.head
+                        visible: !row.isChat
                         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                         spacing: 6
                         Label {
                             Layout.fillWidth: true
                             style: Theme.text.labelSm
-                            color: Theme.fgSubtle
+                            color: row.kind === "more" ? Theme.fgMuted : Theme.fgSubtle
+                            elide: Text.ElideRight
                             text: row.name
                         }
                         Label {
-                            visible: !row.open && row.unread > 0
+                            objectName: "sectionUnread"
+                            visible: row.kind === "section" && !row.open && row.unread > 0
                             style: Theme.text.caption
                             color: Theme.fgSubtle
-                            text: Format.count(row.unread)
+                            text: qsTr("%1 unread").arg(Format.count(row.unread))
                         }
                         Icon {
-                            name: row.open ? "chevron-down" : "chevron-right"
+                            visible: row.kind === "more" || !root.filtered
+                            name: row.kind === "section" && !row.open ? "chevron-right" : "chevron-down"
                             size: 14
                             color: Theme.fgSubtle
                         }
                     }
                     RowLayout {
-                        visible: !row.head
+                        visible: row.isChat
                         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                        spacing: 10
-                        Avatar {
-                            size: 34
-                            name: row.name
-                            photoSource: photo.item?.source ?? ""
-                            Loader {
-                                id: photo
-                                active: !row.head && !row.group && row.email !== "" && root.photoResolver !== null
-                                sourceComponent: root.photoResolver
-                                onLoaded: {
-                                    item.accountId = Qt.binding(() => row.accountId)
-                                    item.email = Qt.binding(() => row.email)
+                        spacing: 12
+                        Item {
+                            implicitWidth: 40
+                            implicitHeight: 40
+                            Face {
+                                visible: row.people === 1
+                                size: 40
+                                name: row.face
+                                email: row.email
+                                accountId: row.accountId
+                            }
+                            // A group: its first two people, one over the other.
+                            Face {
+                                visible: row.people > 1
+                                size: 24
+                                name: row.face
+                                email: row.email
+                                accountId: row.accountId
+                            }
+                            Rectangle {
+                                visible: row.people > 1
+                                anchors { right: parent.right; bottom: parent.bottom; margins: -2 }
+                                width: 28
+                                height: 28
+                                radius: 14
+                                color: row.fillColor.a > 0 ? row.fillColor : Theme.islands ? Theme.island : Theme.navGround
+                                Face {
+                                    anchors.centerIn: parent
+                                    size: 24
+                                    name: row.otherFace
+                                    email: row.otherEmail
+                                    accountId: row.accountId
                                 }
+                            }
+                            // Mail to oneself.
+                            Rectangle {
+                                visible: row.isChat && row.people === 0
+                                anchors.fill: parent
+                                radius: 20
+                                color: Theme.surfacePressed
+                                border.width: 1
+                                border.color: Theme.line
+                                Icon { anchors.centerIn: parent; name: "notebook"; size: 18; color: Theme.fgMuted }
                             }
                         }
                         ColumnLayout {
@@ -235,43 +416,70 @@ Item {
                             spacing: 2
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 6
+                                spacing: 8
                                 Label {
+                                    id: nameLabel
+                                    objectName: "chatName"
                                     Layout.fillWidth: true
-                                    style: row.unread > 0 ? Theme.text.heading : Theme.text.label
-                                    color: Theme.fg
+                                    style: Theme.text.heading
+                                    font.weight: row.unread > 0 ? 600 : 500
                                     elide: Text.ElideRight
                                     text: row.name
                                 }
                                 AccountMark {
-                                    visible: root.account < 0 && root.accounts.length > 1
+                                    objectName: "chatAccount"
+                                    visible: row.owner !== null
                                     dotSize: 6
                                     tone: row.owner?.tone ?? 1
                                 }
                                 Label {
                                     style: Theme.text.caption
-                                    color: Theme.fgSubtle
-                                    text: row.head ? "" : Format.displayTime(row.date)
+                                    color: row.unread > 0 ? Theme.fg : Theme.fgSubtle
+                                    text: row.isChat ? Format.displayTime(row.date) : ""
                                 }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 6
+                                // The count is taller than the line: a new mail never moves the row's text.
+                                Layout.preferredHeight: 18
+                                spacing: 8
                                 Label {
+                                    objectName: "chatLine"
                                     Layout.fillWidth: true
-                                    style: Theme.text.caption
-                                    color: row.unread > 0 ? Theme.fg : Theme.fgSubtle
+                                    style: Theme.text.row
+                                    color: row.unread > 0 ? Theme.fgMuted : Theme.fgSubtle
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
-                                    textFormat: Text.PlainText
                                     text: row.line
                                 }
-                                Badge {
+                                // As the count on the app rail (AppRail).
+                                Rectangle {
+                                    objectName: "chatUnread"
                                     visible: row.unread > 0
-                                    tone: "accent"
-                                    text: Format.count(row.unread)
+                                    implicitWidth: Math.max(18, Math.ceil(figure.implicitWidth) + 10)
+                                    implicitHeight: 18
+                                    radius: 9
+                                    color: Theme.fg
+                                    Label {
+                                        id: figure
+                                        anchors.centerIn: parent
+                                        style: Theme.text.micro
+                                        color: Theme.navGround
+                                        text: Format.count(row.unread)
+                                    }
                                 }
                             }
+                        }
+                    }
+                    // The whole name, where the row has no room for it.
+                    Loader {
+                        active: row.isChat && row.hovered && (nameLabel.truncated || row.fullName !== row.name)
+                        sourceComponent: Tooltip {
+                            parent: row
+                            x: row.width + Theme.space2
+                            y: Math.round((row.height - height) / 2)
+                            visible: true
+                            text: row.fullName
                         }
                     }
                 }
@@ -279,21 +487,57 @@ Item {
         }
         // No chat to show: the first read, a failure, no match, or no mail.
         Item {
+            id: blank
             visible: root.nothing
+            readonly property bool waiting: book.error === "" && !root.filtered && (book.loading || root.syncing)
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Spinner {
-                anchors.centerIn: parent
-                visible: book.loading && book.error === ""
+            clip: true
+            ColumnLayout {
+                objectName: "chatsLoading"
+                visible: blank.waiting
+                anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 10; leftMargin: 18; rightMargin: 18 }
+                spacing: 22
+                Repeater {
+                    model: [[52, 88], [64, 72], [46, 92], [58, 64], [70, 80], [50, 74]]
+                    RowLayout {
+                        id: ghost
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Rectangle {
+                            implicitWidth: 40
+                            implicitHeight: 40
+                            radius: 20
+                            color: Theme.surfaceSelected
+                            opacity: bars.opacity
+                        }
+                        Skeleton {
+                            id: bars
+                            Layout.fillWidth: true
+                            // The bars are a share of this width, so they do not limit it.
+                            Layout.maximumWidth: Number.POSITIVE_INFINITY
+                            label: qsTr("Loading chats")
+                            pending: blank.waiting
+                            lines: ghost.modelData
+                        }
+                    }
+                }
             }
             EmptyState {
                 objectName: "chatsEmpty"
-                visible: !book.loading || book.error !== ""
+                visible: !blank.waiting
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                icon: book.error !== "" ? "alert" : search.text !== "" ? "search" : "inbox"
-                title: book.error !== "" ? qsTr("The chats did not load") : search.text !== "" ? qsTr("No chat found") : qsTr("No chats yet")
-                body: book.error !== "" ? qsTr("Your mail is safe. Show the folders, or start Hyperbox again.")
-                    : search.text !== "" ? qsTr("Try a part of a name or an address.") : qsTr("Your chats show here when mail arrives.")
+                icon: book.error !== "" ? "alert" : root.filtered ? "search" : "inbox"
+                title: book.error !== "" ? qsTr("The chats did not load") : root.filtered ? qsTr("No chat found") : qsTr("No chats yet")
+                body: book.error !== "" ? qsTr("Your mail is safe. Open Folders, or start Hyperbox again.")
+                    : root.filtered ? qsTr("Try a part of a name or an address.") : qsTr("A chat shows here when mail arrives.")
+                actions: root.filtered && book.error === "" ? [{ label: qsTr("Clear filter"), icon: "x", kbd: "Esc" }] : []
+                onActionClicked: {
+                    search.clearQuery()
+                    search.input.forceActiveFocus()
+                }
             }
         }
     }

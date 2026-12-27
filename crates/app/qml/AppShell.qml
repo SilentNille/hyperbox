@@ -21,6 +21,86 @@ AppFrame {
     signal readingPaneRequested(string value)
     // Settings › Appearance › Mail view: Chat (docs/adr/0031); false: Classic. Main.qml keeps it.
     property bool chatMode: false
+    // In chat mode, the person went to the folders: they show as in Classic.
+    property bool chatFolders: false
+    readonly property bool chatsShown: chatMode && !chatFolders
+    // The key of the chosen chat; empty without one.
+    property string chatKey: ""
+    readonly property ChatList chatList: chatListLoader.item
+    // The chosen chat (`Chat` of hyperbox_core::chats); null without one, or when it is gone.
+    readonly property var chat: chatsShown ? chatList?.currentChat ?? null : null
+    readonly property var chatAccount: chat ? accounts.find(a => a.id === chat.account) ?? null : null
+    // The last chat opens again; a compact window starts at the list of chats.
+    property bool chatsApplied: false
+    onChatsShownChanged: if (completed) applyChats()
+    onChatModeChanged: if (completed) applyChats()
+    property bool completed: false
+    function applyChats() {
+        // chatMode tells first: chatsShown follows, and calls again.
+        if (chatsShown !== (chatMode && !chatFolders)) return
+        if (chatMode && windowSettings.classicLook.pane === undefined) {
+            // The pane and the sidebar as the person left them come back with the folders and Classic.
+            windowSettings.classicLook = { pane: paneOpen, sidebar: sidebarExpanded }
+            sidebarExpanded = true
+        }
+        const look = windowSettings.classicLook
+        if (chatsShown && !chatsApplied) {
+            chatsApplied = true
+            if (!restoringMailbox) setMailbox(scope, "inbox", "", false)
+            showChat(chatKey || windowSettings.lastChat)
+            if (compact) showPage(0, Qt.OtherFocusReason)
+        } else if (!chatsShown && chatsApplied) {
+            chatsApplied = false
+            inbox.setChat("")
+            list.currentIndex = -1
+            chosenThread = -1
+            pickFirst = true
+            if (!paged) paneOpen = look.pane ?? true
+        }
+        if (!chatMode && look.pane !== undefined) {
+            sidebarExpanded = look.sidebar
+            paneOpen = look.pane
+            chatFolders = false
+            windowSettings.classicLook = {}
+        }
+    }
+    // A chat the person chose, or that holds a thread to open.
+    function openChat(key, thread = -1) {
+        // Another chat's thread is chosen when its rows arrive.
+        if (key !== chatKey) {
+            navigation.leaving()
+            showChat(key)
+        } else if (thread < 0) list.scrollToTop()
+        else Qt.callLater(selectPendingThread)
+        pendingThread = thread
+        showPage(1)
+    }
+    // The list shows the chat's threads, none of them open: an action never meets a thread that
+    // nobody chose.
+    function showChat(key) {
+        actions.dismiss()
+        inbox.clearChecked()
+        searchReturn = null
+        list.search.text = ""
+        list.search.chips = []
+        pendingThread = -1
+        chosenThread = -1
+        openedThread = -1
+        pickFirst = false
+        chatKey = key
+        windowSettings.lastChat = key
+        // With no chat chosen the list is empty, not the Inbox: no chat has this key.
+        inbox.setChat(key || "none")
+        list.currentIndex = -1
+        paneOpen = false
+    }
+    function showFolders(shown) {
+        navigation.leaving()
+        chatFolders = shown
+        if (compact) showPage(0, Qt.OtherFocusReason)
+        // Out of the filter, which would keep the keys of the mail off.
+        focusPage(Qt.OtherFocusReason)
+    }
     // The pane is open or closed as the person left it, the same for right and bottom.
     property bool paneOpen: true
     // Full view, a toggle in the pane (ReaderToolbar) for either layout: the list has the window,
@@ -259,6 +339,8 @@ AppFrame {
     Component.onCompleted: {
         if (MailService.nowMs > 0) Format.now = MailService.nowMs
         announceAdded()
+        completed = true
+        applyChats()
         Qt.callLater(restoreMailbox)
     }
 
@@ -267,7 +349,7 @@ AppFrame {
     ThreadListModel {
         id: inbox
         // The first rows arrive after the first sync: open the newest Thread.
-        onThreadCountChanged: if (!root.draftsView && !root.restoringMailbox && root.pendingThread < 0 && !searching && !root.searchReturn && list.currentIndex < 0 && threadCount > 0 && root.addedAccount === "" && root.viewing === null) list.currentIndex = 0
+        onThreadCountChanged: if (!root.draftsView && !root.restoringMailbox && root.pendingThread < 0 && !searching && !root.searchReturn && !root.chatsShown && list.currentIndex < 0 && threadCount > 0 && root.addedAccount === "" && root.viewing === null) list.currentIndex = 0
     }
 
     ThreadReader {
@@ -547,7 +629,7 @@ AppFrame {
     }
     readonly property bool mailKeys: visible && mailContentActive && !overlay.visible && !actions.menusOpen && !globalMenusOpen
         && !compose.sheet.visible && !compose.inlineEditing && !list.search.input.activeFocus
-        && !messageStack.senderOpen
+        && !messageStack.senderOpen && !(chatList?.search.input.activeFocus ?? false)
     KeyAction { action: "view.zoomIn"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(messageStack.stepZoom(1)) }
     KeyAction { action: "view.zoomOut"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(messageStack.stepZoom(-1)) }
     KeyAction { action: "view.zoomReset"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(1) }
@@ -973,15 +1055,21 @@ AppFrame {
         : ({ outbox: qsTr("Outbox"), scheduled: qsTr("Scheduled"), starred: qsTr("Starred"), sent: qsTr("Sent"), drafts: qsTr("Drafts"), archive: qsTr("Archive"),
              spam: qsTr("Spam"), trash: qsTr("Trash") })[mailbox] ?? ""
     // "Inbox · Work · Hyperbox", "Starred · Hyperbox" (sidebar.md "See where I am").
-    readonly property string windowTitle: [inbox.searching ? qsTr("Search") : mailboxTitle]
+    readonly property string windowTitle: [inbox.searching ? qsTr("Search") : chatsShown ? (chat ? chatList.nameOf(chat) : qsTr("Chats")) : mailboxTitle]
         .concat(scopeAccount && !singleAccount ? [scopeAccount.name] : []).concat(["Hyperbox"]).join(" · ")
 
     // Opens a mailbox: the list shows it from its top, with no search; the scope follows.
     function go(account, key, folderName) {
         if (singleAccount && account < 0) account = nav.accounts[0].id
+        // Only the folders show another mailbox than the inbox.
+        const toFolders = chatsShown && (key !== "inbox" || folderName !== "")
+        if (toFolders) {
+            navigation.leaving()
+            chatFolders = true
+        }
         // The mailbox on screen again: back to its newest mail.
         if (scope === account && mailbox === key && folder === folderName && !query) list.scrollToTop()
-        if (compact || scope !== account || mailbox !== key || folder !== folderName || query)
+        if (!toFolders && (compact || scope !== account || mailbox !== key || folder !== folderName || query))
             navigation.leaving()
         setMailbox(account, key, folderName)
         // The sidebar stays beside a full reader page: a mailbox chosen there shows its list.
@@ -991,6 +1079,10 @@ AppFrame {
         pendingThread = -1
         draftReaderThread = -1
         if (singleAccount && account < 0) account = nav.accounts[0].id
+        if (chatsShown) {
+            key = "inbox"
+            folderName = ""
+        }
         const same = scope === account && mailbox === key && folder === folderName
         if (revealAccount && account >= 0 && openAccounts[account] !== true) setOpen(account, true)
         if (rememberMailbox) {
@@ -1002,7 +1094,7 @@ AppFrame {
         list.search.chips = []
         if (same) {
             inbox.setView(account, key, folderName)
-            if (!draftsView && restoringMailbox && inbox.threadCount > 0 && list.currentIndex < 0 && addedAccount === "") list.currentIndex = 0
+            if (!draftsView && !chatsShown && restoringMailbox && inbox.threadCount > 0 && list.currentIndex < 0 && addedAccount === "") list.currentIndex = 0
             mailboxChosen = true
             return
         }
@@ -1017,11 +1109,23 @@ AppFrame {
         chosenThread = -1
         pickFirst = true
         mailboxChosen = true
+        // Another account than the chat's: none of its chats is chosen yet.
+        if (chatsShown) showChat(account < 0 || chatKey.startsWith(account + "/") ? chatKey : "")
     }
     // Notifications and history can request a thread before its mailbox rows arrive.
     property real pendingThread: -1
     // `chosen`: the person opened the thread (a click on its notification), not an agent.
     function openInboxNotification(account, thread, chosen) {
+        const key = chatsShown && thread >= 0 ? chatList.book.chatOf(thread) : ""
+        if (key !== "") {
+            if (scope >= 0 && scope !== account) go(account, "inbox", "")
+            openChat(key, thread)
+            if (chosen) choose(thread)
+            openReader(false)
+            return
+        }
+        // The chats do not have the thread yet: the inbox does.
+        if (chatsShown && thread >= 0) chatFolders = true
         go(account, "inbox", "")
         pendingThread = thread
         if (chosen && thread >= 0) choose(thread)
@@ -1117,14 +1221,16 @@ AppFrame {
     readonly property string widthClass: frameWidth >= Theme.widthExpanded ? "expanded"
         : frameWidth >= Theme.widthMedium ? "medium" : "compact"
     readonly property bool compact: widthClass === "compact"
+    // The chats stay beside the mail in a medium window, so a chat and its thread take turns.
+    readonly property bool chatNarrow: chatMode && widthClass === "medium"
     // The least height of the pane under the list. A window with no room for it and the list's
     // header, footer and 4 rows shows one page at a time.
     readonly property int belowMinimumHeight: 240
     readonly property bool tooLow: readingPane === "bottom" && height < belowMinimumHeight + 120
         + 4 * (density === "comfortable" ? Theme.rowComfortable : Theme.rowCompact)
     // The list and the reader take turns in one place.
-    readonly property bool paged: compact || fullView || tooLow
-    readonly property bool fullViewAvailable: !compact && !tooLow
+    readonly property bool paged: compact || fullView || tooLow || chatNarrow
+    readonly property bool fullViewAvailable: !compact && !tooLow && !chatNarrow
     readonly property bool below: !paged && readingPane === "bottom"
     readonly property bool beside: !paged && readingPane === "right"
     // The list reaches the window's top-right corner, where the app's window buttons sit.
@@ -1132,13 +1238,13 @@ AppFrame {
     // The middle of the action row at that corner, from the window's top, where it is not the
     // reader toolbar's (Main lines the window buttons up with it): the list's. -1 elsewhere.
     readonly property real cornerActionsCenter: listAtCorner ? list.y + list.actionsCenter : -1
-    readonly property bool docked: widthClass === "expanded"
+    readonly property bool docked: widthClass === "expanded" || chatNarrow
     // Under rail-width + list-width-min + reader-width-min (1048 px), plus sidebar-width while the
     // sidebar docks open (1288 px), the list and the reader may go to their tight widths, and the
     // reader padding to 24 px. The docked sidebar counts: width-expanded (1212 px) leaves out the
     // rail, and from there to 1288 px the reader ran past the window's edge. Only a list beside
     // the reader counts, also while the pane is closed: the sidebar keeps its width then.
-    readonly property bool tight: compact || frameWidth < Theme.railWidth + (docked && sidebarExpanded ? Theme.sidebarWidth : 0) + (beside ? Theme.listWidthMin : 0) + Theme.readerWidthMin
+    readonly property bool tight: compact || frameWidth < Theme.railWidth + (docked && sidebarExpanded ? (chatMode ? sidebarChosenWidth : Theme.sidebarWidth) : 0) + (beside ? Theme.listWidthMin : 0) + Theme.readerWidthMin
     readonly property real readerMinimumWidth: !beside ? 0 : tight ? Theme.readerWidthTight : Theme.readerWidthMin
     readonly property real windowMinimumWidth: Theme.widthCompact
 
@@ -1170,11 +1276,11 @@ AppFrame {
     // A change of class can hide the item with the focus: the page's own item takes it.
     function keepFocus() {
         const f = Window.activeFocusItem
-        if (mailContentActive && visible && (!f || f === Window.contentItem || !f.visible)) focusPage()
+        if (mailContentActive && visible && (!f || f === Window.contentItem || !f.visible)) focusPage(chatsShown ? Qt.OtherFocusReason : Qt.TabFocusReason)
     }
     // F6 and Shift F6 (sidebar.md "Keys"): the focus moves sidebar → list → reader and round.
     function focusRegion(step) {
-        const nav = docked && sidebarExpanded ? sidebar : appRail
+        const nav = docked && sidebarExpanded ? (chatsShown ? chatList : sidebar) : appRail
         const regions = (nav ? [nav] : []).concat(list.visible ? [list] : []).concat(pane.visible && currentThread >= 0 ? [pane] : [])
         const here = regions.findIndex(r => inside(Window.activeFocusItem, r))
         const next = regions[(here + step + regions.length) % regions.length]
@@ -1185,7 +1291,7 @@ AppFrame {
     KeyAction { action: "app.focusNext"; enabled: root.mailKeys && !root.compact && !toast.takesF6; onActivated: root.focusRegion(1) }
     KeyAction { action: "app.focusPrevious"; enabled: root.mailKeys && !root.compact; onActivated: root.focusRegion(-1) }
     function focusPage(reason = Qt.TabFocusReason) {
-        if (page === 0 && compact) sidebar.focusDestination(reason)
+        if (page === 0 && compact) chatsShown ? chatList?.focusCurrent(reason) : sidebar.focusDestination(reason)
         else if (readerPaged) pane.flickable.forceActiveFocus(reason)
         else list.listView.forceActiveFocus(reason)
     }
@@ -1330,7 +1436,7 @@ AppFrame {
     }
     function mailLocation(thread = pendingThread >= 0 ? pendingThread : currentThread) {
         const destination = paged || navigation.hasPage ? page : paneOpen && thread >= 0 && !showSummary ? 2 : 1
-        return { account: scope, key: mailbox, folder, thread, page: destination,
+        return { account: scope, key: mailbox, folder, thread, page: destination, chat: chatsShown ? chatKey : null,
                  text: list.search.text, chips: list.search.chips.slice() }
     }
     function restoreReader(id) {
@@ -1344,7 +1450,9 @@ AppFrame {
         return true
     }
     function restoreLocation(target) {
+        if (chatMode) chatFolders = target.chat === null
         const same = scope === target.account && mailbox === target.key && folder === target.folder
+            && (!chatsShown || chatKey === target.chat)
             && list.search.text === target.text && JSON.stringify(list.search.chips) === JSON.stringify(target.chips)
         pendingThread = -1
         if (same && ((paged && target.page !== 2) || restoreReader(target.thread))) {
@@ -1352,6 +1460,10 @@ AppFrame {
             return
         }
         setMailbox(target.account, target.key, target.folder)
+        if (chatsShown) {
+            showChat(target.chat ?? "")
+            paneOpen = target.page === 2
+        }
         list.search.text = target.text
         list.search.chips = target.chips
         applySearch()
@@ -1601,11 +1713,16 @@ AppFrame {
     // The docked sidebar's width that people chose (its handle), kept between runs. It shows wider
     // than sidebar-width only while the list and the reader keep their least widths beside it.
     property real sidebarWidth: Theme.sidebarWidth
+    // The chats have a width of their own, which the folders of chat mode share.
+    readonly property int chatsWidthDefault: 300
+    readonly property int chatsWidthMin: 240
+    property real chatsWidth: chatsWidthDefault
     // Within its limits, so a stored value from an older version can never break the layout.
-    readonly property real sidebarChosenWidth: Math.max(Theme.sidebarWidthMin, Math.min(Theme.sidebarWidthMax, sidebarWidth))
+    readonly property real sidebarChosenWidth: chatMode ? Math.max(chatsWidthMin, Math.min(Theme.sidebarWidthMax, chatsWidth))
+        : Math.max(Theme.sidebarWidthMin, Math.min(Theme.sidebarWidthMax, sidebarWidth))
     // A tight window narrows the reader so the layout fits, not to give the sidebar more room.
     readonly property real sidebarShownWidth: Math.min(sidebarChosenWidth, Math.max(Theme.sidebarWidth,
-        width - (beside ? Theme.listWidthMin : 0) - Theme.readerWidthMin))
+        width - (beside ? (chatMode ? Theme.listWidthTight : Theme.listWidthMin) : 0) - (chatMode ? Theme.readerWidthTight : Theme.readerWidthMin)))
     // The sidebar's width and its open accounts (S1: the account used last stays open).
     Settings {
         id: windowSettings
@@ -1614,6 +1731,10 @@ AppFrame {
         property var lastMailbox: ({})
         property alias sidebarExpanded: root.sidebarExpanded
         property alias sidebarWidth: root.sidebarWidth
+        property alias chatsWidth: root.chatsWidth
+        property string lastChat
+        // The pane and the sidebar of Classic, while chat mode is on: { pane, sidebar }.
+        property var classicLook: ({})
         property alias paneOpen: root.paneOpen
         property alias fullView: root.fullView
         property string openAccounts: "{}"
@@ -1669,12 +1790,12 @@ AppFrame {
             Sidebar {
                 id: sidebar
                 contextEnabled: root.mailContentActive
-                anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
+                anchors { top: parent.top; bottom: chatFoot.top; left: parent.left }
                 width: fill ? parent.width : dockMotion.width
                 fill: root.compact
                 transform: Translate { x: root.compact ? 0 : dockMotion.panelShift }
                 enabled: root.workspaceActive && (root.compact || (root.docked && root.sidebarExpanded)) && !overlay.visible
-                visible: root.compact || dockMotion.visualWidth > 0
+                visible: (root.compact || dockMotion.visualWidth > 0) && !root.chatsShown
                 accounts: root.sidebarAccounts
                 selectedAccount: root.scope
                 selectedKey: root.mailbox
@@ -1692,6 +1813,70 @@ AppFrame {
                 }
                 onAccountToggled: (index, open) => root.setOpen(root.nav.accounts[index].id, open)
             }
+            // Chat mode: the chats in the sidebar's place, on the same ground.
+            Loader {
+                id: chatListLoader
+                anchors { top: parent.top; bottom: chatFoot.top; left: parent.left }
+                width: sidebar.width
+                transform: Translate { x: root.compact ? 0 : dockMotion.panelShift }
+                enabled: sidebar.enabled
+                visible: root.chatsShown && (root.compact || dockMotion.visualWidth > 0)
+                active: root.chatMode
+                sourceComponent: ChatList {
+                    fill: root.compact
+                    account: root.singleAccount ? -1 : root.scope
+                    accounts: root.accounts
+                    current: root.chatKey
+                    syncing: root.firstSyncs.length > 0
+                    photoResolver: list.photoResolver
+                    onChatActivated: key => root.openChat(key)
+                    onComposeRequested: root.compose.newMessage("sidebar")
+                }
+            }
+            // Under both: the Outbox while it holds mail, and the way to the folders and back.
+            Item {
+                id: chatFoot
+                anchors { left: parent.left; bottom: parent.bottom }
+                width: sidebar.width
+                height: root.chatMode ? footRows.implicitHeight + 16 : 0
+                visible: root.chatMode && (root.compact || dockMotion.visualWidth > 0)
+                enabled: sidebar.enabled
+                transform: Translate { x: root.compact ? 0 : dockMotion.panelShift }
+                Separator {
+                    visible: !Theme.islands
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                }
+                Separator {
+                    visible: !Theme.islands && !root.compact
+                    vertical: true
+                    anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+                }
+                ColumnLayout {
+                    id: footRows
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 8; rightMargin: 8 + sidebar.islandGap }
+                    spacing: 1
+                    SidebarItem {
+                        objectName: "chatOutbox"
+                        visible: root.chatsShown && root.sidebarOutbox.count > 0
+                        Layout.fillWidth: true
+                        icon.name: "clock"
+                        text: qsTr("Outbox")
+                        count: root.sidebarOutbox.count
+                        countDanger: root.sidebarOutbox.failed ?? false
+                        onClicked: {
+                            root.go(root.scope, "outbox", "")
+                            root.showPage(1)
+                        }
+                    }
+                    SidebarItem {
+                        objectName: "chatFolders"
+                        Layout.fillWidth: true
+                        icon.name: root.chatsShown ? "folder" : "chevron-left"
+                        text: root.chatsShown ? qsTr("Folders") : qsTr("Chats")
+                        onClicked: root.showFolders(root.chatsShown)
+                    }
+                }
+            }
         }
         // The docked panel's handle, on its right border as the list's is on its own (in islands,
         // the island's edge, before the gap).
@@ -1701,12 +1886,12 @@ AppFrame {
             visible: root.docked && root.sidebarExpanded && !dockMotion.moving && !overlay.visible
             value: root.sidebarChosenWidth
             shownValue: navColumn.width
-            from: Theme.sidebarWidthMin
+            from: root.chatMode ? root.chatsWidthMin : Theme.sidebarWidthMin
             to: Theme.sidebarWidthMax
-            defaultValue: Theme.sidebarWidth
+            defaultValue: root.chatMode ? root.chatsWidthDefault : Theme.sidebarWidth
             label: qsTr("Resize sidebar")
             widthText: qsTr("Sidebar width %1 pixels")
-            onMoved: v => root.sidebarWidth = v
+            onMoved: v => root.chatMode ? root.chatsWidth = v : root.sidebarWidth = v
         }
     }
 
@@ -1715,7 +1900,7 @@ AppFrame {
     // an iOS large title): each frame it sits between the two live places, eased by the dock's own
     // progress, and grows or shrinks from the panel title's style to the eyebrow's, the two styles
     // crossfading as they scale. Both islands make room or give it back under it.
-    readonly property bool scopeFlightNeeded: list.scopeName !== ""
+    readonly property bool scopeFlightNeeded: list.scopeName !== "" && !chatsShown
     Item {
         id: scopeFlight
         // Above the panes, not one of them (the frame's children are its panes).
@@ -1937,7 +2122,7 @@ AppFrame {
     }
     TapHandler {
         enabled: root.mailContentActive
-        onTapped: if (list.search.input.activeFocus) list.listView.forceActiveFocus()
+        onTapped: if (list.search.input.activeFocus || root.chatList?.search.input.activeFocus) list.listView.forceActiveFocus()
     }
     Binding {
         target: list.search
@@ -2028,7 +2213,7 @@ AppFrame {
         Layout.minimumHeight: readerBelow ? list.minimumHeight : 0
         Layout.preferredHeight: readerBelow ? list.chosenHeight : -1
         Layout.maximumHeight: readerBelow ? list.chosenHeight : Number.POSITIVE_INFINITY
-        back: root.compact ? qsTr("Mailboxes") : ""
+        back: !root.compact ? "" : root.chatsShown ? qsTr("Chats") : qsTr("Mailboxes")
         // At the window's corner the window buttons sit over its title.
         cornerRoom: root.listAtCorner ? WindowFrame.buttonsRoom : 0
         onBackClicked: navigation.back()
@@ -2045,11 +2230,12 @@ AppFrame {
             : root.scopeAccount && !root.singleAccount ? qsTr("Search %1").arg(root.scopeAccount.name)
             : qsTr("Search mail")
         // The account eyebrow over the title in one account (S3, S4).
-        scopeName: root.scopeAccount && !root.singleAccount ? root.scopeAccount.name : ""
+        // A chat names its account.
+        scopeName: root.singleAccount ? "" : root.chatsShown ? root.chatAccount?.name ?? "" : root.scopeAccount?.name ?? ""
         // The docked panel names the account while it shows; the name flies here as it closes.
-        scopeReveal: root.docked ? 1 - dockMotion.progress : 1
+        scopeReveal: root.docked && !root.chatsShown ? 1 - dockMotion.progress : 1
         scopeHidden: scopeFlight.visible
-        scopeTone: root.scopeAccount?.tone ?? 0
+        scopeTone: (root.chatsShown ? root.chatAccount : root.scopeAccount)?.tone ?? 0
         photoResolver: SenderPhoto {
             gravatar: root.gravatar
             companyLogos: root.companyLogos
@@ -2079,7 +2265,7 @@ AppFrame {
             function onHeightChanged() { list.nearEnd() }
         }
         resizable: readerBeside || readerBelow
-        title: inbox.searching ? qsTr("Search") : root.mailboxTitle
+        title: inbox.searching ? qsTr("Search") : root.chatsShown ? (root.chat ? root.chatList.nameOf(root.chat) : "") : root.mailboxTitle
         meta: inbox.searching ? (inbox.threadCount === 1 ? qsTr("1 result") : qsTr("%1 results").arg(inbox.threadCount)) : ""
         model: root.draftsView ? draftRows : root.outboxView ? outboxRows : inbox
         swipeActions: true
@@ -2127,6 +2313,7 @@ AppFrame {
         footerEnd: root.scheduledView ? qsTr("%n scheduled", "", outboxRows.count)
             : root.outboxView ? qsTr("%n waiting", "", outboxRows.count)
             : inbox.searching || root.draftsView ? qsTr("Newest first")
+            : root.chatsShown && !root.chat ? ""
             : root.firstSyncs.length > 0
             ? qsTr("%1 threads so far").arg(inbox.threadCount.toLocaleString(Format.locale, "f", 0))
             : listOptions.filtering
@@ -2135,7 +2322,7 @@ AppFrame {
         count: inbox.searching || root.draftsView || root.outboxView || inbox.unreadCount === 0 ? ""
             : qsTr("%1 unread").arg(inbox.unreadCount.toLocaleString(Format.locale, "f", 0))
         // View options. The Drafts list is its own model: no options there yet.
-        viewOptions: !root.draftsView && !root.outboxView
+        viewOptions: !root.draftsView && !root.outboxView && !root.chatsShown
         viewModified: listOptions.modified
         viewOpen: listOptions.opened
         onViewOptionsToggled: listOptions.toggle()
@@ -2147,7 +2334,8 @@ AppFrame {
         groups: JSON.parse(inbox.groupsJson || "[]")
         // A filter that matches nothing shows only its end line, never the mailbox's empty state.
         emptyState: root.outboxView || (listOptions.filtering && !root.draftsView) ? null : inbox.searching ? (inbox.queryError || inbox.folderLoading || root.searchState.busy
-            || (root.searchState.eligible && !root.searchState.started && !root.searchState.settled) ? null : noMatches) : root.problem !== null || inbox.folderError ? noMailYet
+            || (root.searchState.eligible && !root.searchState.started && !root.searchState.settled) ? null : noMatches)
+            : root.chatsShown ? (root.chat || root.chatList?.book.loading || root.chatList?.nothing && !root.chatList.filtered ? null : noChat) : root.problem !== null || inbox.folderError ? noMailYet
             : mailboxEmpty
         loading: root.firstLoad
         skeletonDelay: root.localRead ? 0 : Theme.timing.delaySkeleton
@@ -2262,7 +2450,7 @@ AppFrame {
             readonly property string wanted: root.listEnd.state ?? ""
             state: wanted === "end" && list.filterEnd !== "" ? ""
                 : list.listView.count === 0 && (wanted !== "loading" || list.showsSkeleton) ? "" : wanted
-            mailbox: root.scope < 0 && root.mailbox === "inbox" && root.folder === "" ? "" : root.mailboxTitle
+            mailbox: root.chatsShown || root.scope < 0 && root.mailbox === "inbox" && root.folder === "" ? "" : root.mailboxTitle
             account: root.listEnd.account ?? ""
             signInAccount: root.listEnd.signIn ?? ""
             provider: root.listEnd.provider ?? ""
@@ -2312,6 +2500,14 @@ AppFrame {
                 if (actions[index].key === "compose") compose.newMessage("empty_state")
                 else root.go(-1, "inbox", "")
             }
+        }
+    }
+    Component {
+        id: noChat
+        EmptyState {
+            icon: "users"
+            title: qsTr("Choose a chat")
+            body: qsTr("Its threads show here.")
         }
     }
     // No thread, and an account cannot sync (LoadingEmptyKit, offline pane); the banner
