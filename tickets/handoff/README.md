@@ -7,6 +7,8 @@ What the first session knew and had not merged. Read only the part for your tick
 - T-008 to T-016: not started.
 
 ## Running things on this Mac
+- Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
+  `mkdir -p ~/.hyperbox-chat-demo && printf '[appearance]\nmailView=chat\n' > ~/.hyperbox-chat-demo/settings.conf && HYPERBOX_HOME=~/.hyperbox-chat-demo QMAKE=~/Qt/6.12.0/macos/bin/qmake python3 tools/hb.py run`
 - `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake CARGO_BUILD_JOBS=6` before `hb.py`. Do not set `HYPERBOX_CAPTURE_PLATFORM`: the tests then open real windows and fail (`docs/agents/macos.md`, "QML tests"). No `timeout` command. zsh fails on an unmatched glob.
 - A Rust change in the app crate costs a rebuild of `hyperbox-capture` (`cargo build -p hyperbox --bin hyperbox-capture`) before a QML test sees it; the first full build took 3.5 min. A QML change needs no build. New QML files go in `qml_files` and new bridge files in the Rust list of `crates/app/build.rs`.
 - Do not edit sources while a build runs.
