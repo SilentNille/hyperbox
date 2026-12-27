@@ -1,4 +1,5 @@
 // motion: it checks the Motion setting itself
+// mac-window: without a GPU, full motion is off
 import QtQuick
 import QtTest
 import Hyperbox

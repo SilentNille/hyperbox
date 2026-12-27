@@ -343,6 +343,8 @@ OnboardPage {
                 label: qsTr("App password")
                 icon: "lock"
                 echoMode: TextInput.Password
+                // A hidden field that keeps the focus takes every key: no shortcut runs.
+                onVisibleChanged: if (!visible) input.focus = false
                 error: setup.phase === "password" && setup.account ? setup.noticeFor(setup.account.key).message ?? "" : ""
             }
             Connections {

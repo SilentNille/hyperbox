@@ -193,7 +193,7 @@ Item {
         check(empty.Accessible.role === Accessible.Grouping && empty.Accessible.name === "Inbox clear" && empty.Accessible.description === empty.body, "an empty state is a group named by its title")
         const row = empty.contentItem.children[5]
         const [search, clear] = Array.from(row.children).filter(c => c.variant !== undefined)
-        check(search.variant === "primary" && search.icon.name === "globe" && clear.variant === "ghost" && clear.Accessible.description === "Esc", "empty state actions: variants, icon, shortcut")
+        check(search.variant === "primary" && search.icon.name === "globe" && clear.variant === "ghost" && clear.Accessible.description === KeyLabel.text("Esc"), "empty state actions: variants, icon, shortcut")
         check(search.nextItemInFocusChain(true) === clear, "Tab moves between the empty state actions")
         let index = -1
         empty.actionClicked.connect(i => index = i)

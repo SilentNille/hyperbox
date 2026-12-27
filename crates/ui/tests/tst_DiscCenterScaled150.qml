@@ -1,3 +1,4 @@
+// mac-window: the processor does not draw at a desktop scale there
 // env: HYPERBOX_CAPTURE_SCALE=1.5
 import QtQuick
 

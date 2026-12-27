@@ -6,6 +6,7 @@
 //! `// nightly` marks a test of speed: it depends on the machine's load, so it runs only with
 //! `HYPERBOX_QML_NIGHTLY=1` (the nightly run, `hb.py qmltest --nightly`). `// quarantine: <why>`
 //! marks a test that fails on some machines for a known reason: its failure fails no run.
+//! `// mac-window: <why>` marks a test that needs a real window on macOS (hyperbox-capture.rs).
 
 use std::fs::File;
 use std::path::Path;
@@ -22,13 +23,36 @@ const TEST_LIMIT: Duration = Duration::from_secs(90);
 /// Lines the test environment causes, not the test: the offscreen platform cannot raise a window
 /// (AddAccount asks when Google answers), nor pass on size hints (Main's minimum width changes
 /// when the shell loads, after the window shows: the store opens on the worker).
-const ENVIRONMENT: [&str; 3] = [
+const ENVIRONMENT: [&str; 4] = [
     // Qt still built an item in the background (an asynchronous Loader) when the test ended and
     // its window went. A slow machine builds longer; the app drops the item in the same way.
     "Object or context destroyed during incubation",
     "This plugin does not support raise()",
     "This plugin does not support propagateSizeHints()",
+    // macOS itself prints this when a text field of a process outside an app bundle asks for the input menu.
+    "TSMSendMessageToUIServer: CFMessagePortSendRequest FAILED(-1) to send to port com.apple.tsm.uiserver",
 ];
+
+/// What the offscreen platform lacks on a Mac, where the app looks for Cocoa's parts: the menu bar
+/// (MacMenuBar) and Qt's application delegate (menubar.mm).
+const MAC_OFFSCREEN: [&str; 6] = [
+    "Replace uses of missing font family \"Sans Serif\" with one that exists to avoid this cost.",
+    "ERROR: No native Menu implementation available.",
+    "Qt Labs Platform requires Qt Widgets on this setup.",
+    "Add 'QT += widgets' to .pro and create QApplication in main().",
+    "no Dock menu: Qt's application delegate has no setDockMenu:",
+    "a Qt.quit() only hides the window: Qt's application delegate has no setReflectionDelegate:",
+];
+
+/// True for a test that runs in a real window on a Mac (hyperbox-capture.rs): those share the
+/// desktop's one keyboard focus, so they run alone.
+fn real_window(directives: &[&str]) -> bool {
+    cfg!(target_os = "macos")
+        && match std::env::var("HYPERBOX_CAPTURE_PLATFORM") {
+            Ok(platform) => platform != "offscreen",
+            Err(_) => directives.iter().any(|d| d.starts_with("mac-window:")),
+        }
+}
 
 /// Tests at once: they mostly wait on timers and animations, not the CPU, and one at a time the
 /// suite took 25 minutes on 16 cores at a load of 3. Half the cores, at most 8;
@@ -134,11 +158,16 @@ fn run(test: &Path, bus: Option<&[String]>) -> Option<String> {
         std::thread::sleep(Duration::from_millis(20));
     };
     let stderr = std::fs::read(&log).expect("stderr log");
+    let lacking: &[&str] = if cfg!(target_os = "macos") && !real_window(&directives) {
+        &MAC_OFFSCREEN
+    } else {
+        &[]
+    };
     let stderr: Vec<_> = String::from_utf8_lossy(&stderr)
         .lines()
         .filter(|l| {
             let l = l.trim();
-            !l.is_empty() && !ENVIRONMENT.iter().any(|e| l.contains(e))
+            !l.is_empty() && !ENVIRONMENT.iter().chain(lacking).any(|e| l.contains(e))
         })
         .map(String::from)
         .collect();
@@ -187,7 +216,10 @@ fn qml_tests() {
     let marks = |t: &Path| {
         let source = std::fs::read_to_string(t).expect("readable test");
         let marks = directives(&source);
-        (marks.contains(&"serial"), marks.contains(&"nightly"))
+        (
+            marks.contains(&"serial") || real_window(&marks),
+            marks.contains(&"nightly"),
+        )
     };
     tests.retain(|t| nightly || !marks(t).1);
     let (serial, shared): (Vec<_>, Vec<_>) = tests.into_iter().partition(|t| marks(t).0);

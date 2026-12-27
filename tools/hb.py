@@ -62,9 +62,23 @@ NOT_FAILURES = (
     # shows (the store opens on the worker).
     "This plugin does not support propagateSizeHints()",
     "Sandboxing disabled by user.",
+    # macOS itself prints this when a text field of a process outside an app bundle asks for the input menu.
+    "TSMSendMessageToUIServer: CFMessagePortSendRequest FAILED(-1) to send to port com.apple.tsm.uiserver",
     # A web view removed while Chromium still hands it a frame (HtmlBody's view leaves a card that
     # goes far): the frame was for a view that is gone.
     "SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.",
+)
+
+# What the offscreen platform lacks on a Mac, where the app looks for Cocoa's parts.
+MAC_OFFSCREEN = (
+    'Replace uses of missing font family "Sans Serif" with one that exists to avoid this cost.',
+    # The menu bar (MacMenuBar).
+    "ERROR: No native Menu implementation available.",
+    "Qt Labs Platform requires Qt Widgets on this setup.",
+    "Add 'QT += widgets' to .pro and create QApplication in main().",
+    # menubar.mm: Qt's application delegate is a part of the Cocoa platform.
+    "no Dock menu: Qt's application delegate has no setDockMenu:",
+    "a Qt.quit() only hides the window: Qt's application delegate has no setReflectionDelegate:",
 )
 
 
@@ -285,9 +299,16 @@ def all_tests():
 
 
 def directives(test):
-    """The test's leading `// ` lines: `env: KEY=VALUE`, `args: --flag`, `serial`, `nightly` and
-    `quarantine: <why>` (crates/app/tests/qml.rs, docs/ci.md)."""
+    """The test's leading `// ` lines: `env: KEY=VALUE`, `args: --flag`, `serial`, `nightly`,
+    `mac-window: <why>` and `quarantine: <why>` (crates/app/tests/qml.rs, docs/ci.md)."""
     return [l.removeprefix("// ") for l in itertools.takewhile(lambda l: l.startswith("// "), test.read_text().splitlines())]
+
+
+def real_window(test):
+    """True for a test that runs in a real window on a Mac (hyperbox-capture.rs): those share the
+    desktop's one keyboard focus."""
+    platform = os.environ.get("HYPERBOX_CAPTURE_PLATFORM")
+    return MACOS and (platform != "offscreen" if platform else any(d.startswith("mac-window:") for d in directives(test)))
 
 
 def qml_code(path):
@@ -384,7 +405,8 @@ def run_test(capture, test):
         stderr = log.read_text(errors="replace")
         if code is None:
             code, stderr = -1, f"killed: still running after 90 s\n{stderr}"
-    lines = [l for l in stderr.splitlines() if l.strip() and not any(n in l for n in NOT_FAILURES)]
+    ignored = NOT_FAILURES + (MAC_OFFSCREEN if MACOS and not real_window(test) else ())
+    lines = [l for l in stderr.splitlines() if l.strip() and not any(n in l for n in ignored)]
     return test, code, lines, took
 
 
@@ -412,7 +434,8 @@ def qmltest(names, meta):
         tests = [find_test(n) for n in names]
     capture = binary("capture", meta)
     # A test that times motion on the wall clock marks itself `// serial`: it runs alone, after the rest.
-    serial = [t for t in tests if "serial" in directives(t)]
+    # So does a test in a real window on a Mac: it needs the keyboard focus.
+    serial = [t for t in tests if "serial" in directives(t) or real_window(t)]
     start, results = time.monotonic(), []
 
     def report(result):

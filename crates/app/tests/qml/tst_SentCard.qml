@@ -1,3 +1,4 @@
+// mac-window: Qt's software renderer crashes on a Shape that leaves its window
 // env: HYPERBOX_DEMO_STATE=send-copy
 import QtCore
 import QtQuick

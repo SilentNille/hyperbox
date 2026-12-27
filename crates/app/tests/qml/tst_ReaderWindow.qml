@@ -83,8 +83,9 @@ Item {
                 test.open = shell.currentThread
                 test.other = shell.threads.threadId(2)
                 test.subject = shell.rowHeader(test.other).subject
-                click(row(test.other), Qt.RightButton)
             } },
+            // A row takes a press one turn after the list made it.
+            { what: "a right click on a row", then: () => click(row(test.other), Qt.RightButton) },
             { what: "a row's menu has the entry", until: () => choice(actions.menu, "openWindow"),
               then: () => click(choice(actions.menu, "openWindow")) },
             { what: "the window shows the right-clicked thread", until: () => ready(test.win = test.windows[0] ?? null), then: () => {

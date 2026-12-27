@@ -14,6 +14,7 @@ pub mod ffi {
         fn hyperbox_app_window_chrome_follow(engine: Pin<&mut QQmlApplicationEngine>);
         fn hyperbox_app_window_chrome_apply();
         fn hyperbox_app_title_bar_double_click() -> i32;
+        fn hyperbox_app_screen_scale() -> f64;
         include!("dock.h");
         fn hyperbox_app_set_dock_badge(label: &QString);
         fn hyperbox_app_register_with_appkit();

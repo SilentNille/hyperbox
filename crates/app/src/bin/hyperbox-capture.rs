@@ -2,6 +2,7 @@
 //! Usage: hyperbox-capture <source-url> <out.png> <width> <height> [theme]
 
 use cxx_qt_lib::{QByteArray, QGuiApplication, QQmlApplicationEngine, QUrl};
+use hyperbox::platform::{CaptureStage, Captured};
 
 const DRIVER: &str = include_str!("capture.qml");
 const MOTION_LOCKED: &str = "readonly property bool motionLocked: false";
@@ -17,27 +18,48 @@ fn main() {
     }
     // Engine warnings on stderr, as the app logs them; no log file.
     hyperbox::diagnostics::start_stderr();
+    let captured = match test_marks() {
+        None => Captured::Picture,
+        Some(marks) if marked(&marks, "mac-window:") => Captured::WindowTest,
+        Some(_) => Captured::Test,
+    };
+    // `HYPERBOX_CAPTURE_PLATFORM=wayland` runs on a real compositor instead, such as a headless
+    // Weston, for what the offscreen platform cannot show (a real GPU, the desktop's scale).
+    let named = std::env::var("HYPERBOX_CAPTURE_PLATFORM").ok();
+    let stage = if named.is_some() {
+        CaptureStage::OFFSCREEN
+    } else {
+        hyperbox::platform::current().capture_stage(captured)
+    };
+    let own_window = captured == Captured::WindowTest && stage.qt_platform != "offscreen";
     // Same pixels on every machine: no desktop window, no scaling, no desktop theme. The GPU
     // renderer where the offscreen platform would fall back to software (the platform says
     // which). Qt logs go to stderr, not the journal.
     // SAFETY: no other thread exists yet.
     unsafe {
-        // `HYPERBOX_CAPTURE_PLATFORM=wayland` runs on a real compositor instead, such as a headless
-        // Weston, for what the offscreen platform cannot show (a real GPU, the desktop's scale).
-        let platform =
-            std::env::var("HYPERBOX_CAPTURE_PLATFORM").unwrap_or_else(|_| "offscreen".into());
+        let platform = named.unwrap_or_else(|| stage.qt_platform.into());
         hyperbox::platform::set_qt_env("QT_QPA_PLATFORM", platform);
         // `HYPERBOX_CAPTURE_BACKEND=software` draws with the processor, as the app does where the
         // graphics do not start.
-        let backend = std::env::var("HYPERBOX_CAPTURE_BACKEND").unwrap_or_else(|_| "rhi".into());
+        let backend =
+            std::env::var("HYPERBOX_CAPTURE_BACKEND").unwrap_or_else(|_| stage.backend.into());
         hyperbox::platform::set_qt_env("QT_QUICK_BACKEND", backend);
         if let Some(backend) = hyperbox::platform::current().capture_rhi_backend() {
             hyperbox::platform::set_qt_env("QSG_RHI_BACKEND", backend);
         }
+        for (name, value) in stage.qt_env {
+            if std::env::var_os(name).is_none() {
+                hyperbox::platform::set_qt_env(name, value);
+            }
+        }
         hyperbox::platform::set_qt_env("QT_FORCE_STDERR_LOGGING", "1");
         // `HYPERBOX_CAPTURE_SCALE=1.6` runs at a desktop scale: sizes in device px (a web view's
         // texture) differ from the logical ones only then.
-        let scale = std::env::var("HYPERBOX_CAPTURE_SCALE").unwrap_or_else(|_| "1".into());
+        let scale = std::env::var("HYPERBOX_CAPTURE_SCALE")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(1.0);
+        let scale = (scale / stage.screen_scale).to_string();
         hyperbox::platform::set_qt_env("QT_SCALE_FACTOR", scale);
         // Times the same on every machine (capture.qml also sets the date format's locale);
         // `HYPERBOX_CAPTURE_TZ` names another zone (the Booking app artboards are in Berlin).
@@ -93,6 +115,9 @@ fn main() {
     if let Some(app) = app.as_mut() {
         hyperbox::set_identity(app);
     }
+    if own_window {
+        hyperbox::qml_dev::keep_windows_active();
+    }
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {
         if hyperbox::qml_dev::from_source() {
@@ -118,20 +143,25 @@ fn main() {
 /// A QML test (`tst_*.qml`) runs with motion off, unless one of its leading `// ` lines is
 /// `// motion: <why>` (capture.qml). A capture or a film keeps the motion it asks for.
 fn motion_locked() -> bool {
-    let Some(source) = std::env::args().skip(1).find(|a| !a.starts_with('-')) else {
-        return false;
-    };
+    test_marks().is_some_and(|m| !marked(&m, "motion:"))
+}
+
+fn marked(marks: &[String], mark: &str) -> bool {
+    marks.iter().any(|l| l.starts_with(mark))
+}
+
+/// The leading `// ` lines of the QML test (`tst_*.qml`) to run; `None` for a capture.
+fn test_marks() -> Option<Vec<String>> {
+    let source = std::env::args().skip(1).find(|a| !a.starts_with('-'))?;
     let path = source.strip_prefix("file://").unwrap_or(&source);
-    if !path
-        .rsplit('/')
-        .next()
-        .is_some_and(|f| f.starts_with("tst_"))
-    {
-        return false;
+    if !path.rsplit('/').next()?.starts_with("tst_") {
+        return None;
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    !text
-        .lines()
-        .take_while(|l| l.starts_with("// "))
-        .any(|l| l.starts_with("// motion:"))
+    Some(
+        text.lines()
+            .map_while(|l| l.strip_prefix("// "))
+            .map(str::to_owned)
+            .collect(),
+    )
 }

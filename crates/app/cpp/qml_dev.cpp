@@ -1,7 +1,11 @@
 #include "qml_dev.h"
 
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
+#include <QtGui/qpa/qwindowsysteminterface_p.h>
 #include <QtQml/QQmlAbstractUrlInterceptor>
 #include <QtQml/QQmlDebuggingEnabler>
 
@@ -77,4 +81,47 @@ void hyperbox_app_load_qml_from_source(QQmlApplicationEngine &engine, const QStr
     engine.addUrlInterceptor(interceptor);
     // The engine does not own interceptors; this one lives as long as the engine.
     QObject::connect(&engine, &QObject::destroyed, [interceptor] { delete interceptor; });
+}
+
+namespace {
+
+// Drops what the desktop does to a window that still shows: "no window has the focus" (another app
+// took it) and "not exposed" (another window covers it, and Qt would stop to lay out and draw).
+class WindowKeeper final : public QWindowSystemEventHandler
+{
+public:
+    bool sendEvent(QWindowSystemInterfacePrivate::WindowSystemEvent *event) override
+    {
+        if (event->type == QWindowSystemInterfacePrivate::FocusWindow) {
+            const QWindow *now = QGuiApplication::focusWindow();
+            if (!static_cast<QWindowSystemInterfacePrivate::FocusWindowEvent *>(event)->focused && now
+                && now->isVisible())
+                return true;
+        }
+        if (event->type == QWindowSystemInterfacePrivate::Expose) {
+            const auto *expose = static_cast<QWindowSystemInterfacePrivate::ExposeEvent *>(event);
+            if (!expose->isExposed && expose->window && expose->window->isVisible())
+                return true;
+        }
+        return QWindowSystemEventHandler::sendEvent(event);
+    }
+};
+
+} // namespace
+
+void hyperbox_app_keep_windows_active()
+{
+    static WindowKeeper keeper;
+    QWindowSystemInterfacePrivate::installWindowSystemEventHandler(&keeper);
+    // The desktop may never give the first window the focus, or the next one after a window goes.
+    auto *timer = new QTimer(qGuiApp);
+    QObject::connect(timer, &QTimer::timeout, timer, [] {
+        if (QGuiApplication::focusWindow())
+            return;
+        for (QWindow *window : QGuiApplication::topLevelWindows()) {
+            if (window->isVisible())
+                return QWindowSystemInterface::handleFocusWindowChanged(window);
+        }
+    });
+    timer->start(10);
 }

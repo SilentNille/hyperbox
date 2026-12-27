@@ -329,7 +329,7 @@ Item {
         key(Qt.Key_Tab)
         const clear = find(sf, c => c.text === "Clear search")
         check(clear && clear.activeFocus && sf.showFocus, "Tab moves to the clear button; the field keeps its focus border (focus-within)")
-        check(clear.Accessible.description === "Esc", "the clear button names Esc")
+        check(clear.Accessible.description === KeyLabel.text("Esc"), "the clear button names Esc")
         sf.input.forceActiveFocus(Qt.TabFocusReason)
         key(Qt.Key_Escape)
         check(sf.text === "" && root.searchCleared === 1 && root.escapesPassedOn === 1, "Esc clears the query and is not passed on")
