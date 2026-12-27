@@ -1,7 +1,8 @@
 //! The build's profile ([`profile`](src/profile.rs)): `HYPERBOX_PROFILE` from the build
 //! environment, else from the project's `.env` (gitignored, copied to each build slot), else
-//! `Devel` in a debug build and the release app in a release build. `release` names the release
-//! app in any build.
+//! `Devel` in a debug build and `Chat` in a release build: this fork keeps its data, settings and
+//! app ID apart from an installed Hyperbox, and sends no usage analytics. `release` names the
+//! original's release app in any build.
 
 use std::path::Path;
 
@@ -31,7 +32,7 @@ fn main() {
     let name = match chosen.as_deref().map(str::trim) {
         Some("release") => String::new(),
         Some("") | None if debug => "Devel".to_owned(),
-        Some("") | None => String::new(),
+        Some("") | None => "Chat".to_owned(),
         Some(name) => name.to_owned(),
     };
     // The name is one element of a D-Bus name and part of folder names.

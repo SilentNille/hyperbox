@@ -1965,8 +1965,8 @@ Item {
                     leading: RowIcon { name: "code" }
                     ExternalLink {
                         logo: "github"
-                        text: "github.com/daedlock/hyperbox"
-                        onClicked: root.openUrl("https://github.com/daedlock/hyperbox")
+                        text: "github.com/SilentNille/hyperbox"
+                        onClicked: root.openUrl("https://github.com/SilentNille/hyperbox")
                     }
                 }
                 SettingRow {

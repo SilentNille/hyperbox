@@ -307,7 +307,7 @@ Item {
             { what: "Copy version says Copied", until: () => test.named("copyVersion").text === "Copied",
               then: () => {
                   test.click(test.find(test.pages.aboutPage, "All release notes"))
-                  test.click(test.find(test.pages.aboutPage, "github.com/daedlock/hyperbox"))
+                  test.click(test.find(test.pages.aboutPage, "github.com/SilentNille/hyperbox"))
                   test.click(test.find(test.pages.aboutPage, "New issue"))
                   test.click(test.named("starOnGitHub"))
                   test.click(test.named("joinDiscord"))
