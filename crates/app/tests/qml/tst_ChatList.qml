@@ -93,10 +93,10 @@ Item {
             { what: "a click shows the chat's threads", until: () => test.shell.chat?.people[0].email === "lina.haddad@example.com" && test.showsChat(test.shell.chatKey),
               then: () => {
                   test.kept = test.shell.chatKey
-                  check(test.shell.listPane.title === "Lina Haddad" && test.shell.windowTitle.startsWith("Lina Haddad"), "the title names the chat")
+                  check(test.named("chatTitle").text === "Lina Haddad" && test.shell.windowTitle.startsWith("Lina Haddad"), "the title names the chat")
                   check(test.row("Lina Haddad").shown && !test.chats.listView.keyed, "the chat is selected, with no focus ring after a click")
                   check(test.shell.currentThread < 0 && !test.shell.paneOpen, "no thread opens by itself")
-                  test.click(test.list.itemAtIndex(0), "its thread")
+                  test.click(test.find(test.shell.chatPane.listView.itemAtIndex(0), c => c.objectName === "chatEntry"), "its thread")
               } },
             { what: "a click on a thread opens it", until: () => test.shell.thread !== null && test.shell.paneOpen,
               then: () => test.click(test.row("Omar Farouk"), "Omar's chat") },
@@ -215,7 +215,7 @@ Item {
             { what: "a medium window keeps the chats", until: () => test.shell.widthClass === "medium" && test.row("Lina Haddad") !== null,
               then: () => test.click(test.row("Lina Haddad"), "Lina's chat") },
             { what: "beside the chat", until: () => test.showsChat(test.kept) && test.shell.listPane.visible,
-              then: () => test.click(test.list.itemAtIndex(0), "its thread") },
+              then: () => test.click(test.find(test.shell.chatPane.listView.itemAtIndex(0), c => c.objectName === "chatEntry"), "its thread") },
             { what: "the thread takes the chat's place", until: () => test.shell.readerPaged && test.shell.thread !== null,
               then: () => {
                   check(!test.shell.listPane.visible && test.row("Lina Haddad") !== null, "the chats stay")
@@ -224,8 +224,8 @@ Item {
             { what: "a narrow window", until: () => test.shell.compact, then: () => test.shell.navigateBack() },
             { what: "from the thread to the chat", until: () => test.shell.page === 1 && test.shell.listPane.visible,
               then: () => {
-                  check(test.shell.listPane.back === "Chats", "the way back names the chats")
-                  test.shell.navigateBack()
+                  check(test.named("chatBack")?.text === "Chats", "the way back names the chats")
+                  test.click(test.named("chatBack"), "the way back")
               } },
             { what: "to the chats", until: () => test.shell.page === 0 && test.row("Omar Farouk") !== null,
               then: () => test.click(test.row("Omar Farouk"), "Omar's chat") },

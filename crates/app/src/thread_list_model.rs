@@ -483,12 +483,7 @@ impl View {
         if self.chat().is_none() {
             return store.threads(query, page);
         }
-        let mut rows = self.chat_rows(store, query)?;
-        if let Some(before) = page.before {
-            rows.retain(|r| (r.date, r.id) < before);
-        }
-        rows.truncate(page.limit as usize);
-        Ok(rows)
+        Ok(page_of(self.chat_rows(store, query)?, page))
     }
 
     fn count(&self, store: &dyn Store, query: &Query) -> hyperbox_core::contract::Result<Count> {
@@ -513,7 +508,7 @@ impl View {
             .chat()
             .map(crate::chat_book::threads)
             .unwrap_or_default();
-        store.thread_rows(&store.matching_thread_ids(query, &ids)?)
+        chat_rows(store, query, &ids)
     }
 
     fn folders(
@@ -607,6 +602,24 @@ impl View {
             (None, None) => Ok(mailbox::unified_query(&self.mailbox, &store.accounts()?)),
         }
     }
+}
+
+/// The Threads `ids` of a chat that `query` holds, newest first.
+fn chat_rows(
+    store: &dyn Store,
+    query: &Query,
+    ids: &[ThreadId],
+) -> hyperbox_core::contract::Result<Vec<ThreadRow>> {
+    store.thread_rows(&store.matching_thread_ids(query, ids)?)
+}
+
+/// The page of `rows` (newest first) after `page.before`.
+fn page_of(mut rows: Vec<ThreadRow>, page: Page) -> Vec<ThreadRow> {
+    if let Some(before) = page.before {
+        rows.retain(|r| (r.date, r.id) < before);
+    }
+    rows.truncate(page.limit as usize);
+    rows
 }
 
 /// The Threads of fired "Remind me if no reply" reminders that the view shows on top, with the
@@ -1828,6 +1841,73 @@ mod tests {
         assert_eq!(view.folders(&store).unwrap(), [(imap, None)]);
         view.search = Some(Query::default());
         assert!(view.folders(&store).unwrap().is_empty());
+    }
+
+    /// The pages of a chat, one after the other, give each of its Threads once, newest first, also
+    /// when several have the same date at the edge of a page. A deleted Thread and a Thread of
+    /// another chat are not in it.
+    #[test]
+    fn a_chat_comes_in_pages_without_a_gap_or_a_double() {
+        use hyperbox_core::contract::model::FolderRole;
+        use hyperbox_core::contract::source::RemoteFolder;
+        let mut store = hyperbox_store::SqliteStore::in_memory().unwrap();
+        let account = crate::service::gmail_api_account("omar@example.org", "Work", 1);
+        let account = store.add_account(&account).unwrap();
+        let folder = |remote: &str, role| RemoteFolder {
+            remote_id: remote.into(),
+            name: remote.into(),
+            role: Some(role),
+        };
+        let folders = [
+            folder("INBOX", FolderRole::Inbox),
+            folder("TRASH", FolderRole::Trash),
+        ];
+        let folders = store.set_folders(account, &folders).unwrap();
+        for n in 0..130 {
+            let raw = format!(
+                "From: Lina Haddad <lina@example.com>\r\nSubject: Thread {n}\r\n\
+                 Date: Mon, 09 Nov 2026 10:{:02}:00 +0000\r\nMessage-ID: <m{n}@example.com>\r\n\
+                 \r\nText {n}.\r\n",
+                n / 20
+            );
+            let (mut meta, body) =
+                hyperbox_mime::parse(raw.as_bytes(), account, &format!("m{n}"), None).unwrap();
+            meta.folders = vec![folders[usize::from(n == 7)].id];
+            meta.provider_thread = Some(format!("t{n}"));
+            store.upsert_message(&meta, &body).unwrap();
+        }
+        let all = Page {
+            before: None,
+            limit: 1000,
+        };
+        let every = store.threads(&Query::default(), all).unwrap();
+        let other = every.iter().find(|r| r.subject == "Thread 9").unwrap().id;
+        let chat: Vec<ThreadId> = (every.iter().map(|r| r.id))
+            .filter(|id| *id != other)
+            .collect();
+        let query = outside_trash_and_spam(Query::default());
+        let mut shown = Vec::new();
+        let mut sizes = Vec::new();
+        loop {
+            let before = shown.last().map(|r: &ThreadRow| (r.date, r.id));
+            let rows = chat_rows(&store, &query, &chat).unwrap();
+            let page = page_of(
+                rows,
+                Page {
+                    before,
+                    limit: PAGE,
+                },
+            );
+            sizes.push(page.len());
+            if page.is_empty() {
+                break;
+            }
+            shown.extend(page);
+        }
+        assert_eq!(sizes, [50, 50, 28, 0]);
+        assert!(shown.is_sorted_by(|a, b| (a.date, a.id) > (b.date, b.id)));
+        assert!(!shown.iter().any(|r| r.id == other), "another chat's");
+        assert!(!shown.iter().any(|r| r.subject == "Thread 7"), "deleted");
     }
 
     /// The Thread of a send can be far down the mailbox, outside the loaded page: the read finds

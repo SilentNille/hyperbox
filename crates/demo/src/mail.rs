@@ -408,6 +408,308 @@ fn long_thread(owner: &str) -> Vec<DemoMessage> {
     out
 }
 
+/// A Thread of the long chat: days before the demo day, minutes of the day, whether the person
+/// started it, its subject, its Messages (they take turns) and its files.
+type ChatThread = (
+    Timestamp,
+    Timestamp,
+    bool,
+    &'static str,
+    &'static [&'static str],
+    &'static [File],
+);
+
+/// The newest Threads with Lina, newest first: a Thread that grew, long and missing subjects, one
+/// word, a long text and many files.
+const LONG_CHAT: [ChatThread; 12] = [
+    (
+        0,
+        9 * 60 + 5,
+        true,
+        "Hotel for the Lisbon trip",
+        &[
+            "Can you check if the hotel by the river still has two rooms? If not, the one near the \
+         station is fine for me too.",
+        ],
+        &[],
+    ),
+    (
+        0,
+        8 * 60 + 32,
+        false,
+        "Boarding passes",
+        &["Both boarding passes are here. Yours is the window seat."],
+        &[
+            file("boarding-pass-sam.pdf", PDF, 118 * 1024),
+            file("boarding-pass-lina.pdf", PDF, 117 * 1024),
+        ],
+    ),
+    (
+        1,
+        18 * 60 + 47,
+        false,
+        "",
+        &["Call me when you are out of the meeting."],
+        &[],
+    ),
+    (
+        1,
+        15 * 60 + 20,
+        true,
+        "Slides for Thursday",
+        &[
+            "The first version of the slides. The numbers on page 4 are still from last month, I \
+         change them tonight.",
+            "Looks good. Can we lose page 7?",
+            "Gone. New version is in the shared folder.",
+            "Perfect, thank you!",
+        ],
+        &[file("slides-thursday-v1.pdf", PDF, 2 * 1024 * 1024)],
+    ),
+    (
+        1,
+        9 * 60 + 12,
+        false,
+        "Re: Fwd: Minutes, open points and the updated schedule for the \
+        move to the new office on the fourth floor, with the remarks of the building management",
+        &[
+            "Here is everything in one mail, so nobody has to look for it. The building management \
+         wants the final list of keys by Friday, the movers need to know how many boxes we have, \
+         and the old desks go to the school on Monday morning.",
+            "I count the boxes tomorrow.",
+        ],
+        &CONTRACT_FILES,
+    ),
+    (
+        3,
+        20 * 60 + 2,
+        false,
+        "Dinner?",
+        &["Pizza?", "Always."],
+        &[],
+    ),
+    (
+        3,
+        11 * 60 + 40,
+        true,
+        "Garden photos",
+        &["Three from this morning. The light was great."],
+        &[
+            file("garden-1.jpg", "image/jpeg", 840 * 1024),
+            file("garden-2.jpg", "image/jpeg", 910 * 1024),
+            file(
+                "garden-wide-panorama-with-the-old-tree-and-the-bench.jpg",
+                "image/jpeg",
+                1_400 * 1024,
+            ),
+        ],
+    ),
+    (
+        4,
+        13 * 60 + 25,
+        false,
+        "Train times",
+        &[
+            "There is one at 7:14 and one at 8:02. I would take the early one, the late one has no \
+         seats left in the quiet car.",
+            "Early one it is.",
+            "Booked.",
+        ],
+        &[],
+    ),
+    (
+        6,
+        10 * 60 + 8,
+        true,
+        "Contract for the workshop room",
+        &[
+            "They want the signed copy by Wednesday. Do you see anything we should change?",
+            "Only the cancellation date. The rest is fine.",
+        ],
+        &[],
+    ),
+    (
+        8,
+        16 * 60 + 55,
+        false,
+        "Book list",
+        &["The three titles we talked about, and one more."],
+        &[],
+    ),
+    (
+        9,
+        9 * 60 + 30,
+        false,
+        "Keys",
+        &["I left them with the neighbours on the second floor."],
+        &[],
+    ),
+    (
+        9,
+        8 * 60 + 15,
+        true,
+        "Quick question",
+        &[
+            "Is the kitchen meeting today or tomorrow?",
+            "Tomorrow at ten.",
+        ],
+        &[],
+    ),
+];
+/// The older Threads of the long chat repeat these.
+const LONG_CHAT_OLD: [(&str, &str); 5] = [
+    (
+        "Weekly plan",
+        "Same as last week, only the review moves to Wednesday.",
+    ),
+    (
+        "Lunch on Friday",
+        "The small place at the corner has a table at half past twelve.",
+    ),
+    (
+        "Photos from the visit",
+        "I sorted them by room. The best ones are at the start, and the ones with the measurements are at the end.",
+    ),
+    (
+        "Invoice question",
+        "The amount is right, but the address is still the old one. Can you ask them for a new copy?",
+    ),
+    ("Reminder", "The library books are due on Monday."),
+];
+const LONG_CHAT_OLD_COUNT: usize = 110;
+const LONG_CHAT_ROW: usize = 200;
+
+/// A long chat with Lina and a group chat with Lina, Omar and Dana, for chat mode.
+pub fn long_chat(owner: &str) -> Vec<DemoMessage> {
+    let me = address(None, owner);
+    let person = |name: &str| {
+        let s = sender(name);
+        address(Some(s.name), s.email)
+    };
+    let lina = person("Lina Haddad");
+    let mut out = Vec::new();
+    let mut add = |date: Timestamp,
+                   starter: usize,
+                   others: &[Address],
+                   subject: &str,
+                   texts: &[&str],
+                   files: &[File]| {
+        let everyone: Vec<Address> = std::iter::once(me.clone())
+            .chain(others.iter().cloned())
+            .collect();
+        let letters: Vec<Letter> = (texts.iter().enumerate())
+            .map(|(n, text)| {
+                let from = (starter + n) % everyone.len();
+                Letter {
+                    mine: from == 0,
+                    from: everyone[from].clone(),
+                    to: (everyone.iter().enumerate())
+                        .filter(|(i, _)| *i != from)
+                        .map(|(_, a)| a.clone())
+                        .collect(),
+                    date: date + Timestamp::try_from(n).unwrap_or(0) * 7 * MINUTE,
+                    text: (*text).into(),
+                    html: None,
+                    files: if n == 0 { files.to_vec() } else { Vec::new() },
+                }
+            })
+            .collect();
+        let row = LONG_CHAT_ROW + out.len();
+        let summary = ThreadSummary {
+            from: String::new(),
+            subject: subject.into(),
+            snippet: String::new(),
+            time: String::new(),
+            account: 1,
+            count: letters.len() as u32,
+            unread: subject.is_empty(),
+            automated: false,
+            attachment: !files.is_empty(),
+        };
+        out.push(build_thread(row, &summary, letters));
+    };
+    for (days, minutes, mine, subject, texts, files) in LONG_CHAT {
+        let date = TODAY - days * DAY + minutes * MINUTE;
+        add(
+            date,
+            usize::from(!mine),
+            std::slice::from_ref(&lina),
+            subject,
+            texts,
+            files,
+        );
+    }
+    for n in 0..LONG_CHAT_OLD_COUNT {
+        let (subject, text) = LONG_CHAT_OLD[n % LONG_CHAT_OLD.len()];
+        let date = TODAY - Timestamp::try_from(11 + n).unwrap_or(0) * DAY + 14 * HOUR;
+        add(
+            date,
+            n % 3,
+            std::slice::from_ref(&lina),
+            &format!("{subject} {}", LONG_CHAT_OLD_COUNT - n),
+            &[text],
+            &[],
+        );
+    }
+    let group = [lina, person("Omar Farouk"), person("Dana Fikri")];
+    let texts: [(Timestamp, usize, &str, &[&str]); 5] = [
+        (
+            0,
+            1,
+            "Room for the review",
+            &[
+                "The big room is free at two. Shall I take it?",
+                "Yes please.",
+                "Taken.",
+            ],
+        ),
+        (
+            1,
+            2,
+            "Agenda",
+            &["Three points so far: budget, dates, who brings the cake."],
+        ),
+        (
+            1,
+            0,
+            "Cake",
+            &[
+                "I bring the cake.",
+                "Best point of the agenda.",
+                "Agreed!",
+                "Chocolate, please.",
+            ],
+        ),
+        (
+            2,
+            3,
+            "Guest list",
+            &["Two people from the north office join us. Both know the building."],
+        ),
+        (
+            5,
+            1,
+            "Review in November",
+            &[
+                "Does the tenth work for everyone?",
+                "Works for me.",
+                "Me too.",
+            ],
+        ),
+    ];
+    for (days, starter, subject, texts) in texts {
+        add(
+            TODAY - days * DAY + 9 * HOUR,
+            starter,
+            &group,
+            subject,
+            texts,
+            &[],
+        );
+    }
+    out.into_iter().flatten().collect()
+}
+
 /// A thread whose reply quotes an image by `cid:` (Outlook names it image001.jpg) without sending
 /// the part again: the reader finds it in the first mail. The quote also names an image that no
 /// mail of the thread has. In Travel, as the long thread, so the approved Inbox keeps its rows.

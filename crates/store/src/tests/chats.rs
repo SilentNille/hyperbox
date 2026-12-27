@@ -196,9 +196,20 @@ fn the_opener_is_the_first_message_that_is_no_draft() {
         date: 500,
         ..reply(f.account, "draft", "a")
     });
-    f.add(&in_folder(f.account, "a", f.inbox));
+    let file = |name: &str, inline| AttachmentInfo {
+        name: name.into(),
+        mime_type: "application/pdf".into(),
+        size: 9,
+        part: "2".into(),
+        inline,
+    };
+    f.add(&MessageMeta {
+        attachments: vec![file("plan.pdf", false), file("logo.png", true)],
+        ..in_folder(f.account, "a", f.inbox)
+    });
     f.add(&MessageMeta {
         date: 2_000,
+        attachments: vec![file("reply.pdf", false)],
         ..reply(f.account, "b", "a")
     });
     let thread = f.thread_of("a");
@@ -206,6 +217,8 @@ fn the_opener_is_the_first_message_that_is_no_draft() {
     assert_eq!(openers.len(), 1);
     assert_eq!(openers[0].text, "snippet a");
     assert_eq!((openers[0].thread, openers[0].date), (thread, 1_000));
+    let files: Vec<_> = openers[0].files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(files, ["plan.pdf"], "its own files, no image of its text");
     let messages = f.store.thread(thread).unwrap();
     let demo = opener_in(thread, messages.iter().map(|(meta, _)| meta));
     assert_eq!(demo.as_ref(), openers.first());

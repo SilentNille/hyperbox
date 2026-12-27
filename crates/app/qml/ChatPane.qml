@@ -4,10 +4,10 @@ import QtQuick.Templates as T
 import Hyperbox
 import Hyperbox.Ui
 
-// One chat in the thread list's place (docs/adr/0031): its threads as chat messages, the newest at
-// the bottom. Each entry is the thread's first message; the replies show in the thread pane.
+// One chat over the thread list (docs/adr/0031): its threads as chat messages, the newest at the
+// bottom. Each entry is the thread's first message; its replies show in the thread pane.
 // The rows are the shell's ThreadListModel (`setChat`), newest first, drawn from the bottom up.
-//     ChatPane { chat: { name, people, … }; model: inbox; currentIndex: list.currentIndex
+//     ChatPane { chat: { people, … }; name: "Lina Haddad"; model: inbox; currentIndex: list.currentIndex
 //                onThreadOpened: index => … }
 Item {
     id: root
@@ -19,24 +19,41 @@ Item {
     property var account: null
     property bool markAccount: false
     property var model: null
+    // Another model drops the pool: Qt gives its rows the old rows' roles (ListPane).
+    onModelChanged: {
+        rows.reuseItems = false
+        rows.model = model
+        rows.reuseItems = true
+    }
+    // The row of the thread the actions and the thread pane are about.
     property int currentIndex: -1
-    // The current entry's replies show in the thread pane.
-    property bool threadOpen: false
     property bool loading: false
+    // Why the messages did not load; empty when they did.
+    property string error
+    // An older page is on its way, or there is no older mail.
+    property bool loadingOlder: false
+    property bool ended: false
+    // The list's banner: an account that cannot sync, why, and its action.
+    property Banner notice: null
     // The label of the way back on a narrow window; empty without one.
     property string back
+    // The window's own buttons sit over the head's right end.
     property real cornerRoom: 0
+    readonly property real actionsCenter: head.y + head.height / 2
     property Component photoResolver: null
+    // By thread: a reply on its way ({ status }).
     property var sendRows: ({})
     readonly property alias listView: rows
     // What sits under the messages: the box that sends to the chat.
     property alias footer: footerSlot.data
 
     signal threadOpened(int index)
+    // The arrows: the cursor moves, and an open thread pane follows it.
+    signal cursorRequested(int index)
     signal backClicked()
+    signal searchRequested()
     signal nearEnd()
-    signal markReadRequested()
-    signal menuRequested(real thread, Item anchor, real x, real y)
+    signal menuRequested(real thread, Item anchor, real x, real y, bool keyboard)
 
     readonly property bool group: (chat?.people.length ?? 0) > 1
 
@@ -50,28 +67,63 @@ Item {
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
         }
     }
-    // The list under this pane never takes its input.
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onWheel: {} }
+
+    // A person's photo, else the initials.
+    component Face: Avatar {
+        id: face
+        property real accountId: -1
+        property string email
+        photoSource: photo.item?.source ?? ""
+        Loader {
+            id: photo
+            active: face.visible && face.email !== "" && root.photoResolver !== null
+            sourceComponent: root.photoResolver
+            onLoaded: {
+                item.accountId = Qt.binding(() => face.accountId)
+                item.email = Qt.binding(() => face.email)
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        visible: root.chat !== null
 
         RowLayout {
+            id: head
             Layout.fillWidth: true
-            Layout.leftMargin: 16
+            Layout.fillHeight: false
+            Layout.leftMargin: root.back !== "" ? 10 : 20
             Layout.rightMargin: 12 + root.cornerRoom
-            Layout.topMargin: 10
-            Layout.bottomMargin: 10
+            Layout.topMargin: 12
+            Layout.bottomMargin: 12
             spacing: 10
             IconButton {
                 objectName: "chatBack"
                 visible: root.back !== ""
                 size: "sm"
                 icon.name: "chevron-left"
-                text: root.back
+                text: root.back || qsTr("Back")
+                kbd: "Esc"
                 onClicked: root.backClicked()
+            }
+            Face {
+                visible: root.chat?.people.length === 1
+                size: 32
+                name: root.name
+                accountId: root.chat?.account ?? -1
+                email: root.chat?.people[0]?.email ?? ""
+            }
+            // Many people, or none but the person.
+            Rectangle {
+                visible: root.chat?.people.length !== 1
+                implicitWidth: 32
+                implicitHeight: 32
+                radius: 16
+                color: Theme.surfacePressed
+                border.width: 1
+                border.color: Theme.line
+                Icon { anchors.centerIn: parent; name: root.group ? "users" : "notebook"; size: 16; color: Theme.fgMuted }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -80,9 +132,7 @@ Item {
                     objectName: "chatTitle"
                     Layout.fillWidth: true
                     style: Theme.text.subtitle
-                    color: Theme.fg
                     elide: Text.ElideRight
-                    textFormat: Text.PlainText
                     text: root.name
                     Accessible.role: Accessible.Heading
                 }
@@ -99,202 +149,417 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         elide: Text.ElideRight
-                        textFormat: Text.PlainText
                         text: (root.markAccount && root.account ? root.account.name + " · " : "")
-                            + (root.chat?.people.length ? root.chat.people.map(p => p.email).join(", ") : root.account?.address ?? "")
+                            + (root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }
             }
             IconButton {
-                objectName: "chatMarkRead"
-                visible: (root.chat?.unread ?? 0) > 0
+                objectName: "chatSearch"
                 size: "sm"
-                icon.name: "mark-read"
-                text: qsTr("Mark all as read")
-                onClicked: root.markReadRequested()
+                icon.name: "search"
+                text: qsTr("Search mail")
+                kbd: Keymap.hint("workspace.search")
+                onClicked: root.searchRequested()
             }
+        }
+        Banner {
+            objectName: "chatNotice"
+            shown: root.notice?.shown ?? false
+            // The banner is made while the pane is hidden: without a binding its state puts back
+            // that hidden value when it shows.
+            visible: shown
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.bottomMargin: shown ? 10 : 0
+            tone: root.notice?.tone ?? ""
+            primary: root.notice?.primary ?? false
+            text: root.notice?.text ?? ""
+            action: root.notice?.action ?? ""
+            onActionClicked: root.notice.actionClicked()
         }
         Separator { Layout.fillWidth: true }
 
-        ListView {
-            id: rows
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            verticalLayoutDirection: ListView.BottomToTop
-            boundsBehavior: Flickable.StopAtBounds
-            topMargin: 12
-            bottomMargin: 12
-            spacing: 0
-            model: root.visible ? root.model : null
-            currentIndex: root.currentIndex
-            highlightFollowsCurrentItem: false
-            focusPolicy: Qt.TabFocus
-            Accessible.role: Accessible.List
-            Accessible.name: qsTr("Messages")
-            // The older mail is above.
-            onContentYChanged: root.checkEnd()
-            onContentHeightChanged: root.checkEnd()
-            Keys.onUpPressed: root.step(1)
-            Keys.onDownPressed: root.step(-1)
-            Keys.onReturnPressed: if (currentIndex >= 0) root.threadOpened(currentIndex)
-            WheelScroller { flickable: rows }
-            T.ScrollBar.vertical: ScrollBar {}
 
-            delegate: Item {
-                id: entry
-                required property int index
-                required property var model
-                readonly property bool own: model.openerOwn ?? false
-                readonly property bool open: root.threadOpen && ListView.isCurrentItem
-                readonly property int replies: Math.max(0, (model.count ?? 1) - 1)
-                readonly property var send: root.sendRows[model.threadId] ?? null
-                // The entry above is from another day, or there is none.
-                readonly property bool newDay: {
-                    const count = rows.count // read: an older page changes the entry above
-                    if (index + 1 >= count) return true
-                    const above = root.model.data(root.model.index(index + 1, 0), 0x0100 + 4)
-                    return new Date(above * 1000).toDateString() !== new Date((model.date ?? 0) * 1000).toDateString()
+            ListView {
+                id: rows
+                // The keys move the cursor, so its ring shows; not after a click.
+                property bool keyed: false
+                // The app or a click moved the focus here, not a key.
+                property bool quiet: false
+                // How far the newest message's end is under the view; without an entry it is far away.
+                readonly property real above: {
+                    const newest = contentHeight > 0 && count > 0 ? itemAtIndex(0) : null
+                    return count === 0 ? 0 : newest ? newest.y + newest.height + foot - contentY - height : Infinity
                 }
-                width: ListView.view.width
-                height: column.implicitHeight + 10
+                readonly property bool atNewest: above < 1
+                // The date of the newest message the person saw, and whether mail came after it.
+                property real seen: 0
+                readonly property real newestDate: root.dateAt(0, root.changes)
+                readonly property bool fresh: newestDate > seen && root.unreadAt(0, root.changes)
+                function see() { if (atNewest) seen = newestDate }
+                onAtNewestChanged: see()
+                onNewestDateChanged: Qt.callLater(see)
+                anchors.fill: parent
+                clip: true
+                verticalLayoutDirection: ListView.BottomToTop
+                boundsBehavior: Flickable.StopAtBounds
+                // The wheel and the touchpad scroll it, a drag of the mouse does not (ListPane).
+                acceptedButtons: Qt.NoButton
+                reuseItems: true
+                currentIndex: root.currentIndex
+                highlightFollowsCurrentItem: false
+                activeFocusOnTab: true
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Messages")
+                onContentYChanged: {
+                    if (height === placedHeight) edge = contentY + height
+                    root.checkEnd()
+                }
+                onContentHeightChanged: root.checkEnd()
+                onWidthChanged: root.hold(true)
+                // A view that gets lower (the reader opens under it, a banner shows) hides the oldest
+                // messages, not the newest. Qt moves contentY for it, but still with the limits of
+                // the old height, so at the newest message nothing moves.
+                property real placedHeight: 0
+                property real edge: 0
+                onHeightChanged: {
+                    const chosen = currentItem && currentItem.y < edge && currentItem.y + currentItem.height > edge - placedHeight
+                    placedHeight = height
+                    contentY = edge - height
+                    if (chosen) Qt.callLater(root.reveal, currentIndex)
+                }
+                onActiveFocusChanged: {
+                    keyed = activeFocus && !quiet
+                    if (!activeFocus && Window.active) quiet = false
+                }
+                Keys.onPressed: event => {
+                    if ([Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Space].includes(event.key)) return scroller.key(event)
+                    if (event.key === Qt.Key_Up) root.step(1)
+                    else if (event.key === Qt.Key_Down) root.step(-1)
+                    else if (event.key === Qt.Key_Home) scroller.scrollToStart()
+                    else if (event.key === Qt.Key_End) root.showNewest()
+                    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && currentIndex >= 0) root.threadOpened(currentIndex)
+                    else if ((event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) && currentItem) currentItem.askMenu(0, 0, true)
+                    else return
+                    event.accepted = true
+                    quiet = false
+                    keyed = true
+                }
+                WheelScroller { id: scroller; flickable: rows }
+                T.ScrollBar.vertical: ScrollBar {}
 
-                ColumnLayout {
-                    id: column
-                    anchors { left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16 }
-                    spacing: 6
+                // The list does not use its own margins from the bottom up.
+                readonly property int foot: 12
+                header: Item { height: rows.foot }
+                // The top: the older page, or that there is none.
+                footer: Item {
+                    width: rows.width
+                    height: rows.count > 0 ? 40 : 0
+                    Spinner {
+                        anchors.centerIn: parent
+                        size: 16
+                        visible: root.loadingOlder && rows.count > 0
+                    }
+                    Label {
+                        objectName: "chatStart"
+                        anchors.centerIn: parent
+                        visible: root.ended && !root.loadingOlder && rows.count > 0
+                        style: Theme.text.caption
+                        color: Theme.fgSubtle
+                        text: qsTr("No older mail.")
+                    }
+                }
+
+                delegate: Item {
+                    id: entry
+                    required property int index
+                    required property var model
+                    readonly property real threadId: model.threadId ?? -1
+                    property bool pooled: false
+                    readonly property bool own: model.openerOwn ?? false
+                    readonly property bool current: ListView.isCurrentItem
+                    readonly property bool unread: model.unread ?? false
+                    readonly property int replies: Math.max(0, (model.count ?? 1) - 1)
+                    readonly property var files: model.openerFiles ? JSON.parse(model.openerFiles) : []
+                    readonly property var send: root.sendRows[model.threadId] ?? null
+                    readonly property string subject: (model.subject ?? "").trim()
+                    // The entry above is from another day, or there is none.
+                    readonly property bool newDay: root.dayOf(root.dateAt(index + 1, root.changes)) !== root.dayOf(model.date ?? 0)
+                    function askMenu(x, y, keyboard) { root.menuRequested(model.threadId, bubble, x, y, keyboard) }
+                    width: ListView.view.width
+                    height: column.implicitHeight + (newDay ? day.implicitHeight + 20 : 0)
+                    // The height is right before the list places the entry: else the entries on
+                    // screen move when one of them gets its lines.
+                    function settle() {
+                        for (let i = 0; i < 3; ++i) {
+                            files.forceLayout()
+                            body.ensurePolished()
+                            message.ensurePolished()
+                            line.ensurePolished()
+                            column.ensurePolished()
+                        }
+                    }
+                    Component.onCompleted: settle()
+                    ListView.onPooled: pooled = true
+                    ListView.onReused: {
+                        pooled = false
+                        settle()
+                    }
 
                     RowLayout {
+                        objectName: "chatDay"
                         visible: entry.newDay
-                        Layout.fillWidth: true
-                        Layout.topMargin: 10
-                        Layout.bottomMargin: 4
+                        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 20; topMargin: 14 }
+                        height: day.implicitHeight
                         spacing: 12
                         Separator { Layout.fillWidth: true }
                         Label {
-                            style: Theme.text.caption
+                            id: day
+                            objectName: "chatDayName"
+                            style: Theme.text.labelSm
                             color: Theme.fgSubtle
                             text: root.dayName(entry.model.date ?? 0)
                         }
                         Separator { Layout.fillWidth: true }
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        layoutDirection: entry.own ? Qt.RightToLeft : Qt.LeftToRight
-                        spacing: 10
-                        Avatar {
-                            Layout.alignment: Qt.AlignTop
-                            size: 32
-                            name: entry.model.openerFrom ?? ""
-                            photoSource: photo.item?.source ?? ""
-                            Loader {
-                                id: photo
-                                active: root.photoResolver !== null && !!entry.model.openerEmail
-                                sourceComponent: root.photoResolver
-                                onLoaded: {
-                                    item.accountId = Qt.binding(() => entry.model.accountId ?? -1)
-                                    item.email = Qt.binding(() => entry.model.openerEmail ?? "")
-                                }
-                            }
-                        }
-                        T.AbstractButton {
-                            id: bubble
-                            objectName: "chatEntry"
-                            Layout.maximumWidth: Math.min(640, rows.width - 120)
+                    ColumnLayout {
+                        id: column
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 20; rightMargin: 20 }
+                        spacing: 0
+
+                        RowLayout {
+                            id: line
                             Layout.fillWidth: true
-                            hoverEnabled: true
-                            focusPolicy: Qt.NoFocus
-                            leftPadding: 12
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 9
-                            implicitWidth: implicitContentWidth + leftPadding + rightPadding
-                            implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                            Accessible.name: (entry.model.unread ? qsTr("Unread. ") : "") + (entry.model.openerFrom ?? "") + ", " + (entry.model.subject ?? "")
-                            onClicked: root.threadOpened(entry.index)
-                            background: Rectangle {
-                                radius: Theme.radiusLg
-                                color: bubble.down ? Theme.surfaceCardPressed : bubble.hovered || entry.open ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
-                                border.width: 1
-                                border.color: entry.open ? Theme.accent : entry.own ? "transparent" : Theme.line
+                            Layout.topMargin: 6
+                            Layout.bottomMargin: 6
+                            layoutDirection: entry.own ? Qt.RightToLeft : Qt.LeftToRight
+                            spacing: 10
+                            Face {
+                                visible: !entry.own
+                                Layout.alignment: Qt.AlignTop
+                                size: 36
+                                name: entry.model.openerFrom ?? ""
+                                accountId: entry.model.accountId ?? -1
+                                email: entry.model.openerEmail ?? ""
                             }
-                            contentItem: ColumnLayout {
-                                spacing: 3
+                            ColumnLayout {
+                                id: message
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), 620)
+                                // A part of the row stays free, so the two sides show.
+                                Layout.leftMargin: entry.own ? Math.min(96, rows.width * 0.12) : 0
+                                Layout.rightMargin: entry.own ? 0 : Math.min(96, rows.width * 0.12)
+                                spacing: 4
                                 RowLayout {
+                                    id: meta
+                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
                                     Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
                                     spacing: 6
+                                    Label {
+                                        objectName: "chatFrom"
+                                        Layout.fillWidth: true
+                                        style: Theme.text.heading
+                                        elide: Text.ElideRight
+                                        text: entry.own ? qsTr("You") : entry.model.openerFrom ?? ""
+                                    }
+                                    Label {
+                                        objectName: "chatTime"
+                                        style: Theme.text.caption
+                                        color: Theme.fgSubtle
+                                        text: root.timeOf(entry.model.openerDate ?? entry.model.date ?? 0, entry.model.date ?? 0)
+                                    }
+                                    Icon { visible: entry.model.starred ?? false; name: "star-fill"; size: 12 }
                                     Rectangle {
-                                        visible: entry.model.unread ?? false
-                                        implicitWidth: 7
-                                        implicitHeight: 7
+                                        objectName: "chatEntryUnread"
+                                        visible: entry.unread
+                                        implicitWidth: 8
+                                        implicitHeight: 8
                                         radius: 4
                                         color: Theme.accentSolid
                                     }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        style: Theme.text.label
-                                        color: Theme.fg
-                                        elide: Text.ElideRight
-                                        textFormat: Text.PlainText
-                                        text: entry.model.openerFrom ?? ""
-                                    }
-                                    Icon { visible: entry.model.starred ?? false; name: "star-fill"; size: 12 }
-                                    Icon { visible: entry.model.attachment ?? false; name: "paperclip"; size: 13; color: Theme.fgSubtle }
-                                    Label {
-                                        style: Theme.text.caption
-                                        color: Theme.fgSubtle
-                                        text: root.timeOf(entry.model.openerDate ?? 0, entry.model.date ?? 0)
-                                    }
                                 }
-                                Label {
-                                    visible: text !== ""
+                                T.AbstractButton {
+                                    id: bubble
+                                    objectName: "chatEntry"
                                     Layout.fillWidth: true
-                                    style: Theme.text.heading
-                                    color: Theme.fg
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                    text: entry.model.subject ?? ""
-                                }
-                                Label {
-                                    visible: text !== ""
-                                    Layout.fillWidth: true
-                                    style: Theme.text.body
-                                    color: Theme.fgMuted
-                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                    maximumLineCount: 8
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                    text: entry.model.openerText ?? ""
-                                }
-                                RowLayout {
-                                    visible: entry.replies > 0 || entry.send !== null
-                                    Layout.topMargin: 3
-                                    spacing: 6
-                                    Icon { visible: entry.replies > 0; name: "reply"; size: 13; color: Theme.accent }
-                                    Label {
-                                        objectName: "chatReplies"
-                                        visible: entry.replies > 0
-                                        style: Theme.text.labelSm
-                                        color: Theme.accent
-                                        text: qsTr("%n replies", "", entry.replies).replace(/^1 replies$/, qsTr("1 reply"))
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
+                                    hoverEnabled: true
+                                    focusPolicy: Qt.NoFocus
+                                    leftPadding: 14
+                                    rightPadding: 14
+                                    topPadding: 10
+                                    bottomPadding: 11
+                                    implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                                    implicitHeight: implicitContentHeight + topPadding + bottomPadding
+                                    Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", entry.subject,
+                                        entry.model.openerText ?? "", replyCount.visible ? replyCount.text : ""].filter(part => part !== "").join(", ")
+                                    onClicked: {
+                                        root.focusMessages(Qt.MouseFocusReason)
+                                        root.threadOpened(entry.index)
                                     }
-                                    Label {
-                                        style: Theme.text.caption
-                                        color: Theme.fgSubtle
-                                        text: entry.send ? root.sendText(entry.send) : qsTr("last %1").arg(Format.displayTime(entry.model.date ?? 0))
+                                    background: Rectangle {
+                                        radius: Theme.radiusLg
+                                        color: bubble.down ? Theme.surfaceCardPressed : bubble.hovered ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
+                                        border.width: 1
+                                        border.color: entry.current ? Theme.accent : entry.own ? "transparent" : Theme.line
+                                        FocusRing {
+                                            visible: rows.activeFocus && rows.keyed && entry.current
+                                            radius: parent.radius
+                                        }
+                                    }
+                                    contentItem: ColumnLayout {
+                                        id: body
+                                        spacing: 4
+                                        Label {
+                                            objectName: "chatSubject"
+                                            Layout.fillWidth: true
+                                            style: Theme.text.heading
+                                            font.weight: 600
+                                            color: entry.subject !== "" ? Theme.fg : Theme.fgSubtle
+                                            wrapMode: Text.WordWrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                            text: entry.subject || qsTr("(No subject)")
+                                        }
+                                        Label {
+                                            objectName: "chatText"
+                                            visible: text !== ""
+                                            Layout.fillWidth: true
+                                            style: Theme.text.body
+                                            color: Theme.fgMuted
+                                            wrapMode: Text.Wrap
+                                            text: root.preview(entry.model.openerText ?? "")
+                                        }
+                                        Flow {
+                                            id: files
+                                            // Three names say what it is; the thread pane has them all.
+                                            readonly property int shown: entry.files.length > 4 ? 3 : entry.files.length
+                                            visible: entry.files.length > 0
+                                            Layout.fillWidth: true
+                                            // All names in one line. A Flow's own implicit width follows its
+                                            // width, so the bubble would keep the width of an earlier entry.
+                                            Layout.preferredWidth: children.reduce((sum, c) => sum + (c.visible && c.implicitWidth > 0 ? c.implicitWidth + spacing : 0), -spacing)
+                                            Layout.topMargin: 4
+                                            spacing: 6
+                                            Repeater {
+                                                model: files.shown
+                                                FileChip {
+                                                    required property int index
+                                                    readonly property var file: entry.files[index]
+                                                    room: files.width
+                                                    icon: /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(file?.name ?? "") ? "image" : "paperclip"
+                                                    name: Format.fileName(file?.name)
+                                                    detail: Format.size(file?.size ?? 0)
+                                                }
+                                            }
+                                            FileChip {
+                                                visible: entry.files.length > files.shown
+                                                room: files.width
+                                                name: qsTr("+%1 files").arg(entry.files.length - files.shown)
+                                            }
+                                        }
+                                        RowLayout {
+                                            id: replyLine
+                                            visible: entry.replies > 0 || entry.send !== null
+                                            Layout.fillWidth: true
+                                            Layout.topMargin: 4
+                                            spacing: 6
+                                            Icon { name: "reply"; size: 14; color: Theme.accent }
+                                            Label {
+                                                id: replyCount
+                                                objectName: "chatReplies"
+                                                visible: entry.replies > 0
+                                                style: Theme.text.labelSm
+                                                font.weight: 600
+                                                color: Theme.accent
+                                                text: entry.replies === 1 ? qsTr("1 reply") : qsTr("%1 replies").arg(entry.replies)
+                                            }
+                                            Label {
+                                                objectName: "chatLast"
+                                                Layout.fillWidth: true
+                                                style: Theme.text.caption
+                                                color: Theme.fgSubtle
+                                                elide: Text.ElideRight
+                                                text: entry.send ? root.sendText(entry.send) : Format.displayTime(entry.model.date ?? 0)
+                                            }
+                                            // A file that came with a reply.
+                                            Icon { visible: (entry.model.attachment ?? false) && entry.files.length === 0; name: "paperclip"; size: 13; color: Theme.fgSubtle }
+                                            Icon { name: "chevron-right"; size: 14; color: Theme.fgSubtle }
+                                        }
+                                    }
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: point => entry.askMenu(point.position.x, point.position.y, false)
                                     }
                                 }
                             }
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                onTapped: point => root.menuRequested(entry.model.threadId, bubble, point.position.x, point.position.y)
-                            }
+                            Item { Layout.fillWidth: true }
                         }
-                        Item { Layout.fillWidth: true; Layout.horizontalStretchFactor: 1 }
                     }
                 }
+            }
+            // The keyboard is here and no message is chosen yet.
+            FocusRing {
+                anchors.margins: 4
+                visible: rows.activeFocus && rows.keyed && root.currentIndex < 0
+            }
+            // The way back down, for a person who reads older mail.
+            Surface {
+                objectName: "chatNewest"
+                visible: rows.count > 0 && rows.above > rows.height / 2
+                anchors { right: parent.right; bottom: parent.bottom; margins: 16 }
+                width: newest.implicitWidth
+                height: newest.implicitHeight
+                level: Theme.shadow.popover
+                radius: Theme.radiusMd
+                Button {
+                    id: newest
+                    anchors.fill: parent
+                    variant: "ghost"
+                    onCard: true
+                    icon.name: "chevron-down"
+                    text: rows.fresh ? qsTr("New mail") : qsTr("Newest")
+                    onClicked: {
+                        root.showNewest()
+                        root.focusMessages(Qt.MouseFocusReason)
+                    }
+                }
+            }
+            // The first rows are on their way.
+            ColumnLayout {
+                objectName: "chatLoading"
+                visible: root.loading && rows.count === 0
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
+                spacing: 26
+                Repeater {
+                    model: [[70, 90, 40], [80, 60], [60, 90, 75], [85, 50]]
+                    Skeleton {
+                        required property var modelData
+                        required property int index
+                        Layout.preferredWidth: Math.min(360, rows.width * 0.6)
+                        Layout.maximumWidth: Layout.preferredWidth
+                        Layout.leftMargin: index === 2 ? 0 : 46
+                        Layout.alignment: index === 2 ? Qt.AlignRight : Qt.AlignLeft
+                        label: qsTr("Loading messages")
+                        pending: root.loading && rows.count === 0
+                        lines: modelData
+                    }
+                }
+            }
+            EmptyState {
+                objectName: "chatEmpty"
+                visible: rows.count === 0 && !root.loading
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                icon: root.error !== "" ? "alert" : "inbox"
+                title: root.error !== "" ? qsTr("The messages did not load") : qsTr("No messages here")
+                body: root.error !== "" ? qsTr("Your mail is safe. Open the chat again.") : qsTr("New mail in this chat shows here.")
             }
         }
         Item {
@@ -303,42 +568,139 @@ Item {
             implicitHeight: childrenRect.height
         }
     }
-    Spinner { anchors.centerIn: parent; visible: root.loading && rows.count === 0 }
-    EmptyState {
-        objectName: "chatEmpty"
-        visible: root.chat === null && !root.loading
-        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-        icon: "inbox"
-        title: qsTr("Choose a chat")
-        body: qsTr("Its messages show here. A click on a message opens its replies.")
+
+    // A file's name, in a message.
+    component FileChip: Rectangle {
+        id: chip
+        property real room: Infinity
+        property string icon
+        property string name
+        property string detail
+        objectName: "chatFile"
+        implicitWidth: Math.ceil(chipRow.implicitWidth) + 18
+        width: Math.min(implicitWidth, room)
+        implicitHeight: 28
+        radius: Theme.radiusMd
+        color: Theme.surfaceSelected
+        RowLayout {
+            id: chipRow
+            anchors { fill: parent; leftMargin: 9; rightMargin: 9 }
+            spacing: 6
+            Icon { visible: chip.icon !== ""; name: chip.icon; size: 13; color: Theme.fgMuted }
+            Label {
+                Layout.fillWidth: true
+                style: Theme.text.labelSm
+                elide: Text.ElideMiddle
+                text: chip.name
+            }
+            Label {
+                visible: text !== ""
+                style: Theme.text.caption
+                color: Theme.fgSubtle
+                text: chip.detail
+            }
+        }
     }
 
+    // Older mail loads a screen before its place shows.
     function checkEnd() {
-        if (visible && rows.height > 0 && rows.contentY - rows.originY < 200) nearEnd()
+        if (visible && rows.height > 0 && rows.contentY - rows.originY < rows.height) nearEnd()
     }
+    // The first arrow takes the newest message.
     function step(by) {
-        const to = Math.max(0, Math.min(rows.count - 1, currentIndex + by))
         if (rows.count === 0) return
-        threadOpened(to)
-        rows.positionViewAtIndex(to, ListView.Contain)
+        const to = currentIndex < 0 ? 0 : Math.max(0, Math.min(rows.count - 1, currentIndex + by))
+        cursorRequested(to)
+        reveal(to)
     }
+    function focusMessages(reason) {
+        rows.quiet = [Qt.OtherFocusReason, Qt.MouseFocusReason].includes(reason)
+        rows.forceActiveFocus(reason)
+        rows.keyed = !rows.quiet
+    }
+    function reveal(index) { rows.positionViewAtIndex(index, ListView.Contain) }
     // A chat opens at its newest message.
-    function showNewest() { rows.positionViewAtBeginning() }
+    function showNewest() {
+        scroller.halt()
+        rows.positionViewAtBeginning()
+    }
 
+    // Counts the changes of the rows: the entry above an entry can be another one then.
+    property int changes: 0
+    Connections {
+        target: root.model
+        function onRowsAboutToBeInserted() { root.hold() }
+        function onRowsAboutToBeRemoved() { root.hold() }
+        function onRowsAboutToBeMoved() { root.hold() }
+        function onRowsInserted() { ++root.changes }
+        function onRowsRemoved() { ++root.changes }
+        function onRowsMoved() { ++root.changes }
+        function onDataChanged() {
+            root.hold()
+            ++root.changes
+        }
+    }
+    // The messages on screen keep their place while others come, go, move or get another height:
+    // the ListView alone moves them in some of these cases. At the newest message the pane stays
+    // there. A place is counted from the view's bottom. `chosen`: the chosen message keeps its place first (the thread pane opens beside it).
+    property var held: null
+    // Classic takes the pane away; a release that still waits then has nothing to do.
+    Component.onDestruction: held = null
+    function entries() { return Array.from(rows.contentItem.children).filter(c => c.threadId !== undefined && c.visible && !c.pooled) }
+    function hold(chosen = false) {
+        if (held) return
+        const shown = entries().filter(e => e.y + e.height > rows.edge - rows.placedHeight && e.y < rows.edge)
+            .map(e => ({ thread: e.threadId, index: e.index, under: rows.edge - e.y - e.height })).sort((a, b) => a.index - b.index)
+        const current = chosen ? shown.find(e => e.index === currentIndex) : undefined
+        held = { newest: rows.above + rows.contentY + rows.height - rows.edge < 1 && !current, shown: current ? [current] : shown, current: current !== undefined }
+        Qt.callLater(release)
+    }
+    function release() {
+        const was = held
+        held = null
+        if (!was || rows.count === 0) return
+        // The entries get their new rows first, then the day lines and the heights that follow.
+        rows.forceLayout()
+        for (const entry of entries()) entry.settle()
+        rows.forceLayout()
+        if (was.newest) return rows.positionViewAtBeginning()
+        // A thread that a reply moved went another way than the rest, so the usual way is the one
+        // that keeps its place. The model tells one row that goes up as many that go down.
+        const left = was.shown.map(e => ({ row: model.rowOf(e.thread), by: model.rowOf(e.thread) - e.index, under: e.under })).filter(e => e.row >= 0)
+        const usual = left.map(e => e.by).sort((a, b) => a - b)[left.length >> 1]
+        const place = left.find(e => e.by === usual)
+        if (!place) return
+        // A place far away has no entry yet.
+        if (!rows.itemAtIndex(place.row)) rows.positionViewAtIndex(place.row, ListView.End)
+        const entry = rows.itemAtIndex(place.row)
+        if (entry) rows.contentY = entry.y + entry.height + place.under - rows.height
+        if (was.current) reveal(place.row)
+    }
+    // The date of a row, -1 without one; `changes` makes a binding read it again. ListView's own
+    // `nextSection` comes only after the entry has its place, which moved the others.
+    // Roles from Qt.UserRole in ThreadListModel's order: date 4, unread 7.
+    function valueAt(index, role, changes) { return root.model?.data(root.model.index(index, 0), 0x0100 + role) }
+    function dateAt(index, changes) { return valueAt(index, 4, changes) ?? -1 }
+    function unreadAt(index, changes) { return valueAt(index, 7, changes) === true }
+    function dayOf(seconds) { return Format.startOfDay(new Date(seconds * 1000)) }
     function dayName(seconds) {
-        const day = Format.startOfDay(new Date(seconds * 1000))
-        const today = Format.startOfDay(new Date(Format.now ?? Format.clockMs))
-        const days = Math.round((today - day) / 86400000)
+        const day = dayOf(seconds)
+        const now = new Date(Format.now ?? Format.clockMs)
+        const days = Math.round((Format.startOfDay(now) - day) / 86400000)
         if (days === 0) return qsTr("Today")
         if (days === 1) return qsTr("Yesterday")
-        return new Date(day).toLocaleDateString(Format.locale, Locale.LongFormat)
+        const date = new Date(day)
+        const name = Format.monthDay(date, date.getFullYear() !== now.getFullYear())
+        return days > 1 && days < 7 ? Format.locale.dayName(date.getDay(), Locale.LongFormat) + ", " + name : name
     }
     // The first message's time; with its day when a later reply moved the thread to another day.
     function timeOf(first, newest) {
         const at = new Date(first * 1000)
         const time = at.toLocaleTimeString(Format.locale, Locale.ShortFormat)
-        return at.toDateString() === new Date(newest * 1000).toDateString() ? time : Format.monthDay(at, false) + ", " + time
+        return dayOf(first) === dayOf(newest) ? time : Format.monthDay(at, false) + ", " + time
     }
+    // The store keeps the first 200 characters (MessageMeta.snippet): a longer text ends in a whole word.
+    function preview(text) { return text.length < 200 ? text : text.replace(/\s+\S*$/, "") + "…" }
     function sendText(send) {
         return ({ countdown: qsTr("Sending soon"), sending: qsTr("Sending…"), queued: qsTr("Queued"), notSent: qsTr("Not sent") })[send.status] ?? ""
     }

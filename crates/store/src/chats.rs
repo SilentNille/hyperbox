@@ -4,7 +4,7 @@
 use hyperbox_core::chats::{ChatThread, Opener};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
-    AccountId, Address, FolderId, MessageMeta, ThreadId, ThreadRow,
+    AccountId, Address, AttachmentInfo, FolderId, MessageMeta, ThreadId, ThreadRow,
 };
 use rusqlite::Row;
 
@@ -42,7 +42,7 @@ impl SqliteStore {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT t.value, m.sender, m.date, m.snippet
+                "SELECT t.value, m.sender, m.date, m.snippet, m.attachments
                  FROM json_each(?) t JOIN messages m ON m.id = (
                      SELECT f.id FROM messages f WHERE f.thread = t.value AND f.draft = 0
                      ORDER BY f.date, f.id LIMIT 1)",
@@ -54,6 +54,7 @@ impl SqliteStore {
                 from: r.get::<_, Json<_>>(1)?.0,
                 date: r.get(2)?,
                 text: r.get(3)?,
+                files: files(r.get::<_, Json<_>>(4)?.0),
             })
         })
         .db()?
@@ -124,5 +125,11 @@ pub fn opener_in<'a>(
         from: m.from.clone(),
         date: m.date,
         text: m.snippet.clone(),
+        files: files(m.attachments.clone()),
     })
+}
+
+fn files(mut attachments: Vec<AttachmentInfo>) -> Vec<AttachmentInfo> {
+    attachments.retain(|a| !a.inline);
+    attachments
 }

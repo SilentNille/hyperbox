@@ -129,6 +129,24 @@ impl DemoSource {
         }
     }
 
+    /// The first demo Account, with more mail to and from its people: a chat of many Threads, for
+    /// the timeline of chat mode. It is not in [`DemoSource::new`], whose mail is approved.
+    pub fn long_chat() -> Self {
+        let mut source = Self::new(1);
+        let owner = demo()
+            .account(1)
+            .expect("the first Account")
+            .address
+            .clone();
+        let mail = source
+            .mail
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        mail.extend(mail::long_chat(&owner));
+        mail.sort_by_key(|m| std::cmp::Reverse(m.date));
+        source
+    }
+
     /// The Account's demo mail `copies` times, for speed checks of long lists: copy 0 is the
     /// approved mail; each later copy has its own ids (remote, thread and Message-ID), so every
     /// copy is its own Thread. The quoted images thread is in copy 0 only: it makes no Inbox row,
