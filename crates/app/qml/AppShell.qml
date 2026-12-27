@@ -56,7 +56,12 @@ AppFrame {
     readonly property var chatAccount: chat ? accounts.find(a => a.id === chat.account) ?? null : null
     // The last chat opens again; a compact window starts at the list of chats.
     property bool chatsApplied: false
-    onChatsShownChanged: if (completed) applyChats()
+    onChatsShownChanged: {
+        if (completed) applyChats()
+        Qt.callLater(keepFocus)
+    }
+    // The chat hides what had the focus, or goes itself.
+    onChatActiveChanged: Qt.callLater(keepFocus)
     onChatModeChanged: if (completed) applyChats()
     property bool completed: false
     function applyChats() {
@@ -93,8 +98,8 @@ AppFrame {
     }
     // A chat the person chose, or that holds a thread to open.
     function openChat(key, thread = -1) {
-        // Another chat's thread is chosen when its rows arrive.
-        if (key !== chatKey) {
+        // Another chat's thread is chosen when its rows arrive. The same chat comes back from a search.
+        if (key !== chatKey || !chatActive) {
             navigation.leaving()
             showChat(key)
         } else if (thread < 0) chatPane.showNewest()
@@ -110,6 +115,7 @@ AppFrame {
         searchReturn = null
         list.search.text = ""
         list.search.chips = []
+        chatSearch = false
         pendingThread = -1
         chosenThread = -1
         openedThread = -1
@@ -1316,7 +1322,7 @@ AppFrame {
     // A change of class can hide the item with the focus: the page's own item takes it.
     function keepFocus() {
         const f = Window.activeFocusItem
-        if (mailContentActive && visible && (!f || f === Window.contentItem || !f.visible)) focusPage(chatsShown ? Qt.OtherFocusReason : Qt.TabFocusReason)
+        if (mailContentActive && visible && (!f || f === Window.contentItem || !f.visible)) focusPage(chatMode ? Qt.OtherFocusReason : Qt.TabFocusReason)
     }
     // F6 and Shift F6 (sidebar.md "Keys"): the focus moves sidebar → list → reader and round.
     function focusRegion(step) {

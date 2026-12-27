@@ -24,6 +24,8 @@ Item {
         rows.reuseItems = false
         rows.model = model
         rows.reuseItems = true
+        // A ListView without a current row takes the first one of a new model: nobody chose it.
+        rows.currentIndex = Qt.binding(() => root.currentIndex)
     }
     // The row of the thread the actions and the thread pane are about.
     property int currentIndex: -1
