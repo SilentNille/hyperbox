@@ -3,7 +3,7 @@
 //! before the first `ChatBook` is made, so Classic does not pay for it.
 //!
 //! `json`: `{ people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with at most
-//! `limit` chats, newest first (`hyperbox_core::chats::Chat`).
+//! `limit` chats, newest first (`hyperbox_core::chats::Chat`, with [`closed`]).
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -44,6 +44,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "unreadIn"]
         fn unread_in(self: &ChatBook, key: &QString) -> QString;
+
+        /// The chat is there.
+        #[qinvokable]
+        fn has(self: &ChatBook, key: &QString) -> bool;
     }
 
     impl cxx_qt::Initialize for ChatBook {}
@@ -228,6 +232,33 @@ fn matches(chat: &Chat, filter: &str) -> bool {
         })
 }
 
+/// Why nobody can write to the chat: `self` (it has only the person's own addresses), `noReply`
+/// (none of its addresses reads mail), or empty.
+fn closed(chat: &Chat) -> &'static str {
+    if chat.to.is_empty() {
+        "self"
+    } else if chat.to.iter().all(|p| hyperbox_mime::no_reply(&p.email)) {
+        "noReply"
+    } else {
+        ""
+    }
+}
+
+/// A chat as QML reads it.
+#[derive(serde::Serialize)]
+struct Shown<'a> {
+    #[serde(flatten)]
+    chat: &'a Chat,
+    closed: &'static str,
+}
+
+impl<'a> From<&'a Chat> for Shown<'a> {
+    fn from(chat: &'a Chat) -> Self {
+        let closed = closed(chat);
+        Self { chat, closed }
+    }
+}
+
 /// `json` for the chats of `account` (all without one).
 fn list(chats: &[Chat], account: Option<AccountId>, filter: &str, limit: usize) -> String {
     let filter = filter.trim().to_lowercase();
@@ -243,7 +274,7 @@ fn list(chats: &[Chat], account: Option<AccountId>, filter: &str, limit: usize) 
         json!({
             "total": found.len(),
             "unread": found.iter().map(|c| c.unread).sum::<u32>(),
-            "chats": &found[..limit.min(found.len())],
+            "chats": found.iter().take(limit).map(|c| Shown::from(*c)).collect::<Vec<_>>(),
         })
     };
     json!({
@@ -297,7 +328,7 @@ impl cxx_qt::Initialize for qobject::ChatBook {
                     let current = chats.iter().find(|c| c.key == shown.current);
                     (
                         list(&chats, shown.account, &shown.filter, shown.limit),
-                        current.map_or_else(String::new, |c| json!(c).to_string()),
+                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string()),
                     )
                 });
                 let Ok((json, current)) = made.await else {
@@ -366,6 +397,10 @@ impl qobject::ChatBook {
             .collect();
         QString::from(json!(ids).to_string().as_str())
     }
+
+    fn has(&self, key: &QString) -> bool {
+        !book().threads(&key.to_string()).is_empty()
+    }
 }
 
 /// Changes after each read of the book.
@@ -387,8 +422,13 @@ mod tests {
             section,
             people: vec![Person {
                 name: name.into(),
+                email: email.clone(),
+            }],
+            to: vec![Person {
+                name: name.into(),
                 email,
             }],
+            from: String::new(),
             date: 1,
             unread,
             snippet: String::new(),
@@ -419,6 +459,34 @@ mod tests {
         assert_eq!(lina["people"]["chats"][0]["account"], 1);
         assert_eq!(lina["automated"]["total"], 0);
     }
+
+    #[test]
+    fn a_chat_that_nobody_reads_is_closed() {
+        let to = |emails: &[&str]| Chat {
+            to: emails
+                .iter()
+                .map(|e| Person {
+                    name: String::new(),
+                    email: (*e).into(),
+                })
+                .collect(),
+            ..chat(1, Section::Automated, "Shop", 0)
+        };
+        assert_eq!(closed(&to(&[])), "self");
+        assert_eq!(closed(&to(&["No-Reply@shop.example.com"])), "noReply");
+        assert_eq!(closed(&to(&["orders@shop.example.com"])), "");
+        // One person in it reads mail: the box shows everyone it goes to.
+        let mixed = to(&["noreply@shop.example.com", "lina@example.com"]);
+        assert_eq!(closed(&mixed), "");
+        let json: serde_json::Value =
+            serde_json::from_str(&list(&[to(&["noreply@example.com"])], None, "", 9)).unwrap();
+        assert_eq!(json["automated"]["chats"][0]["closed"], "noReply");
+        assert_eq!(
+            json["automated"]["chats"][0]["to"][0]["email"],
+            "noreply@example.com"
+        );
+    }
+
     /// Both ways to read the chats give the same ones, on the demo's mail.
     #[tokio::test]
     async fn the_demo_and_a_store_file_have_the_same_chats() {

@@ -28,7 +28,7 @@ pub mod original;
 mod parse;
 mod snippet;
 
-pub use automated::{automated, automated_header, list_post};
+pub use automated::{automated, automated_header, list_post, no_reply};
 pub use build::{build, is_address};
 pub use imip::{Authentication, Invitation, authentication, invitation};
 pub use original::Original;

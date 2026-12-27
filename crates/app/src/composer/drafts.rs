@@ -70,7 +70,7 @@ fn snapshot(
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .collect();
     let to: Vec<_> = request.recipients.iter().map(|r| &r.name).collect();
-    let summary = json!({"id":key,"account":request.account,"revision":revision,"updated":updated,"subject":request.subject,"kind":request.kind,"message":request.message,"thread":state["thread"].as_i64().unwrap_or(-1),"snippet":snippet,"to":to});
+    let summary = json!({"id":key,"account":request.account,"revision":revision,"updated":updated,"subject":request.subject,"kind":request.kind,"message":request.message,"thread":state["thread"].as_i64().unwrap_or(-1),"snippet":snippet,"to":to,"chat":state["chat"].as_str().unwrap_or_default()});
     let offset = original.map_or(0, |(meta, _)| local_offset(meta.date));
     let body = request.body(original, offset);
     // The ids that `Request::draft` threads a sent reply with: a malformed one in the original

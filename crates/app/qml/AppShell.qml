@@ -31,6 +31,7 @@ AppFrame {
     // results show in the list.
     readonly property bool chatActive: chatsShown && chat !== null && !inbox.searching && query === "" && !chatSearch
     readonly property ChatPane chatPane: chatPaneLoader.item
+    readonly property ChatBox chatBox: chatPane?.footer[0] ?? null
     // The person went to the search field from a chat; it shows until the focus leaves it.
     property bool chatSearch: false
     // The model's rows are a chat's, not those of the mailbox or the search before it.
@@ -160,6 +161,8 @@ AppFrame {
     property bool matchHtmlMail: true
     // Settings › Compose › Default reply: R and the main reply buttons reply to all.
     property bool defaultReplyAll: false
+    // In a group's chat they do too: a reply is for everyone in the chat.
+    readonly property bool replyAllFirst: defaultReplyAll || (chatActive && chat.people.length > 1)
     // Settings › Advanced › Text editor (Main's `advancedSettings`), for the composers.
     property QtObject editorSettings: null
     signal editorSettingsRequested()
@@ -797,7 +800,7 @@ AppFrame {
             MailService.unarchiveThread(thread)
             if (root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = thread
         }
-        defaultReplyAll: root.defaultReplyAll
+        defaultReplyAll: root.replyAllFirst
         editorSettings: root.editorSettings
         onEditorSettingsRequested: root.editorSettingsRequested()
         internalDomains: {
@@ -839,6 +842,21 @@ AppFrame {
     Binding { target: compose.sends; property: "messages"; value: root.allMessages }
     Binding { target: compose.sends; property: "thread"; value: root.currentThread }
     Binding { target: compose.sends; property: "reader"; value: reader }
+    // The texts in the boxes under the chats follow the chat on show.
+    Binding { target: compose.chats; property: "on"; value: root.chatMode }
+    Binding { target: compose.chats; property: "book"; value: root.chatList?.book ?? null }
+    Binding { target: compose.chats; property: "chosen"; value: root.chatsShown ? root.chatKey : "" }
+    Binding { target: compose.chats; property: "chat"; value: root.chat }
+    Binding { target: compose.chats; property: "editing"; value: root.chatBox?.focused ?? false }
+    Connections {
+        target: compose.chats
+        function onWanted(key) {
+            if (root.chatFolders) root.showFolders(false)
+            if (key !== root.chatKey || !root.chatActive) root.openChat(key)
+            // After the page and the chat have settled their own focus.
+            Qt.callLater(() => root.chatBox?.focusText())
+        }
+    }
     // The thread that Undo of Send and archive brings back: its row opens when it is in the list
     // again (not pendingThread: the row's insert moves the cursor, which clears that).
     property real unarchived: -1
@@ -2488,6 +2506,13 @@ AppFrame {
             cornerRoom: list.cornerRoom
             photoResolver: list.photoResolver
             sendRows: root.sendRows
+            footer: ChatBox {
+                width: parent.width
+                drafts: compose.chats
+                chat: root.chat
+                room: chatPaneLoader.height * 0.4
+                onExited: reason => chatPaneLoader.item.focusMessages(reason)
+            }
             onBackClicked: navigation.back()
             onSearchRequested: root.focusSearch()
             onNearEnd: inbox.loadMore()
@@ -3052,7 +3077,7 @@ AppFrame {
                 enabled: replyBarSlot.wanted
                 name: replyBarSlot.name
                 canReplyAll: replyBarSlot.replyTargetView?.can_reply_all === true
-                replyAllFirst: root.defaultReplyAll
+                replyAllFirst: root.replyAllFirst
                 forwardOffline: replyBarSlot.replyTargetView !== null && messageStack.forwardBlocked(replyBarSlot.replyTargetView.id) !== ""
                 onReplyClicked: compose.reply(false)
                 onReplyAllClicked: compose.reply(true)

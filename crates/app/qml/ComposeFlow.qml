@@ -94,6 +94,7 @@ Item {
         return Object.assign({}, state, {account: -1})
     }
     onAccountsChanged: {
+        chats.accountsChanged()
         refreshSignatures()
         if (sheetState) sheetState = withAvailableSender(sheetState)
         for (const w of windows) w.state = withAvailableSender(w.state)
@@ -159,6 +160,7 @@ Item {
         const before = previousDrafts
         previousDrafts = drafts
         if (!before?.length) return
+        chats.draftsChanged(before)
         for (const host of hosts()) {
             const state = stateOf(host)
             const id = state?.draftId
@@ -238,7 +240,9 @@ Item {
     // Composer answers it (`asked`). Another draft or a new message can open before they come.
     property var discarding: []
     function discardSaved(id) {
-        if (discarding.includes(id)) return
+        if (discarding.includes(id) || chats.sending(id)) return
+        const inChat = chats.take(id)
+        if (inChat) return discard(inChat)
         if (!windowOf(id)) discarding = discarding.concat([id])
         resumeDraft(id)
     }
@@ -281,7 +285,7 @@ Item {
             discardSaved(storedReply.id)
         }
     }
-    readonly property bool inlineEditing: replying && (replyEditor.editor.activeFocus
+    readonly property bool inlineEditing: chats.editing || replying && (replyEditor.editor.activeFocus
         || replyEditor.recipientEditor.toInput.activeFocus || replyEditor.recipientEditor.ccInput.activeFocus
         || replyEditor.recipientEditor.bccInput.activeFocus)
 
@@ -353,6 +357,12 @@ Item {
     property var openingReply: null
     function resumeDraft(id) {
         openingReply = null
+        // From the box of its chat, with its last words. One that comes to the box comes here now.
+        if (chats.sending(id)) return
+        const onItsWay = chats.loading[id] !== undefined
+        const inChat = chats.take(id)
+        if (inChat) return restored(inChat)
+        if (onItsWay) return
         // A draft open in a window shows there; it never opens twice.
         const win = windowOf(id)
         if (win) raiseWindow(win)
@@ -448,6 +458,7 @@ Item {
                 return false
             }
         }
+        chats.save()
         for (const host of hosts()) writerOf(host).flush()
         const problem = Composer.flushDrafts()
         if (problem === "") return true
@@ -487,6 +498,9 @@ Item {
     // The sends of this run. The engine is called only for the person's own action: Undo and a
     // countdown held by the pointer, the focus or the quit question.
     readonly property alias sends: sends
+    // The texts in the boxes under the chats. They are no hosts: ChatDrafts holds and shows them.
+    readonly property alias chats: chats
+    ChatDrafts { id: chats; flow: flow }
     readonly property alias heldOutbox: sends.heldOutbox
     SendTracker {
         id: sends
@@ -859,7 +873,7 @@ Item {
     // else in the sheet.
     function show(state, inSheet) {
         readSnippets()
-        state = withAvailableSender(state)
+        state = withAvailableSender(chats.moveOut(state))
         const open = windowOf(state.draftId)
         if (open) {
             raiseWindow(open)
@@ -1435,13 +1449,16 @@ Item {
         if (!options.checked && askBeforeSend(state, options))
             return
         Analytics.count(options.at ? "schedule_send" : "send", options.via ?? "button")
-        const host = hostWhere(s => s.key === state.key) ?? sheet
+        // The box of a chat is no host.
+        const host = chats.holds(state.key) ? null : hostWhere(s => s.key === state.key) ?? sheet
         const watch = watchOf(formOf(host)?.sendButton ?? null, options.at ?? null)
-        const writer = writerOf(host)
-        writer.stop()
-        writer.dirty = false
+        if (host) {
+            const writer = writerOf(host)
+            writer.stop()
+            writer.dirty = false
+        }
         submit(state, false)
-        const origin = host === replyEditor ? "reply" : host === sheet ? "sheet" : "window"
+        const origin = !host ? "chat" : host === replyEditor ? "reply" : host === sheet ? "sheet" : "window"
         const undoMs = options.at ? null : undoSeconds() > 0 ? undoSeconds() * 1000 + foldMs(origin) : 0
         // The keys go to the reader while the reply is on its way: Z takes it back, J and K go on.
         // Before the box goes inert, which keeps the keys it has.
@@ -1460,9 +1477,10 @@ Item {
         }))
     }
     // The fold of the reply box or the sheet into its countdown belongs to the undo window, so the
-    // countdown lands with the whole time the person chose. A window does not fold.
+    // countdown lands with the whole time the person chose. A window and a chat's box do not fold.
+    function folds(origin) { return origin === "reply" || origin === "sheet" }
     function foldMs(origin) {
-        if (origin === "window") return 0
+        if (!folds(origin)) return 0
         return Theme.motionScale > 0 ? 940 : 470
     }
     // The images a send shows by `cid:` (compose::InlineFile).
@@ -1800,7 +1818,7 @@ Item {
     }
     // `r` left its box or its sheet with the stage's fold, and comes back the same way, unless it
     // only comes back to be deleted.
-    function unfolds(r, via) { return !!stage && !!r && r.mode === "now" && r.origin !== "window" && r.detached && via !== "delete" }
+    function unfolds(r, via) { return !!stage && !!r && r.mode === "now" && folds(r.origin) && r.detached && via !== "delete" }
     // "Delete draft" in the Outbox (C12, C15): the Message comes back as its draft, which is
     // discarded at once with the usual "Draft discarded" and Undo.
     function deleteOutbox(outbox) { undo(outbox, flow, "delete") }
@@ -1930,6 +1948,7 @@ Item {
             replyLeft(r.state.message)
         }
         // A window stays with its toast until the message leaves.
+        chats.sent(r.key)
         const win = windows.find(w => w.state.key === r.key)
         if (win) keepSentWindow(win, r.outbox)
     }
@@ -2187,6 +2206,7 @@ Item {
 
         function onDraftOpened(json, asked) {
             let state = JSON.parse(json)
+            if (flow.chats.opened(state, asked)) return
             // Discard on a draft's card or line.
             if (flow.takeDiscarding(asked)) {
                 flow.discard(state)
@@ -2201,6 +2221,7 @@ Item {
             flow.openSaved(state, wanted?.inWindow === true)
         }
         function onDraftOpenFailed(text, asked) {
+            if (flow.chats.opened(null, asked)) return
             if (!flow.takeDiscarding(asked) && flow.awaits(asked)) flow.awaiting = null
             flow.notify(text)
         }
@@ -2493,7 +2514,7 @@ Item {
             if (r?.archived && flow.isReply(state.kind)) {
                 flow.openingReply = state
                 replyLoadDeadline.restart()
-            } else
+            } else if (!flow.chats.takeBack(state))
                 flow.restored(state)
             if (r) flow.sends.release(r.key)
         }

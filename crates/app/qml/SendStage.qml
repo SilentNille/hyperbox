@@ -156,9 +156,9 @@ Item {
             if (r.undoing && r.undoing !== "delete" && !p.undoAt) undoPress(r, p)
             return
         }
-        // A window has its form back from the flow, in the window. Undo's press plays while the
+        // A window and a chat's box have the text back from the flow. Undo's press plays while the
         // composer has the composition back at once.
-        if (target === "unfolding" && r.origin !== "window") {
+        if (target === "unfolding" && flow.folds(r.origin)) {
             if (!p.undoAt) undoPress(r, p)
             if (shownOf(r) !== "unfolding") mark(r.key, "unfolding")
             return unfold(r, p)
@@ -170,8 +170,8 @@ Item {
     // After the launch: the card or the pill shows each new phase.
     function afterLaunch(r, p, target, shown) {
         if (target === shown || target === "gone") return
-        // Edit on a failed send that its pill shows (a window has its form back from the flow).
-        if (target === "unfolding" && r.presented !== "card") return r.origin === "window" ? undefined : unfold(r, p)
+        // Edit on a failed send that its pill shows (a window and a chat's box have the text back from the flow).
+        if (target === "unfolding" && r.presented !== "card") return flow.folds(r.origin) ? unfold(r, p) : undefined
         const card = r.presented === "card" ? cardOf(r) : null
         // Edit on a failed card: the composition is back in its box, which opens in the card it
         // answers (the flow's own motion) while the card fades out. With no card on screen (Edit

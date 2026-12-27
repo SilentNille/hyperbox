@@ -54,6 +54,12 @@ pub struct Chat {
     pub section: Section,
     /// Everyone but the Account itself, by address. Empty for mail to oneself.
     pub people: Vec<Person>,
+    /// Who a new mail to the chat goes to: `people` without the addresses of the person's other
+    /// Accounts.
+    pub to: Vec<Person>,
+    /// The Account's address that the newest Thread was sent from, or was sent to: a new mail to
+    /// the chat is from it. Empty when no Thread names one (a mail in Bcc, a list).
+    pub from: String,
     pub date: Timestamp,
     /// Unread Threads.
     pub unread: u32,
@@ -108,6 +114,12 @@ impl Book {
             .is_some_and(|own| own.contains(&plain(email)))
     }
 
+    /// The address of one of the person's Accounts, whichever.
+    fn is_mine(&self, email: &str) -> bool {
+        let email = plain(email);
+        self.own.values().any(|own| own.contains(&email))
+    }
+
     /// The people of the Thread's chat by address, and its section.
     fn place<'a>(&self, t: &'a ChatThread) -> (Section, BTreeMap<String, &'a Address>) {
         // Machine mail belongs to its sender, whoever else got it.
@@ -154,19 +166,23 @@ impl Book {
         for t in threads {
             let (section, people) = self.place(t);
             let key = key(t.account, section, people.keys());
+            let person = |(email, a): (&String, &&Address)| Person {
+                name: names
+                    .get(&(t.account, email.clone()))
+                    .map_or_else(String::new, |(_, _, name)| (*name).to_owned()),
+                email: a.email.trim().to_owned(),
+            };
             let chat = chats.entry(key.clone()).or_insert_with(|| Chat {
                 key,
                 account: t.account,
                 section,
-                people: people
+                people: people.iter().map(person).collect(),
+                to: people
                     .iter()
-                    .map(|(email, a)| Person {
-                        name: names
-                            .get(&(t.account, email.clone()))
-                            .map_or_else(String::new, |(_, _, name)| (*name).to_owned()),
-                        email: a.email.trim().to_owned(),
-                    })
+                    .filter(|(email, _)| !self.is_mine(email))
+                    .map(person)
                     .collect(),
+                from: String::new(),
                 date: t.date,
                 unread: 0,
                 snippet: t.snippet.clone(),
@@ -177,6 +193,12 @@ impl Book {
                 },
             });
             chat.unread += u32::from(t.unread);
+            if chat.from.is_empty() {
+                let mut addresses = std::iter::once(&t.from).chain(&t.recipients);
+                if let Some(own) = addresses.find(|a| self.is_own(t.account, &a.email)) {
+                    chat.from = own.email.trim().to_owned();
+                }
+            }
         }
         let mut chats: Vec<Chat> = chats.into_values().collect();
         chats.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.key.cmp(&b.key)));
@@ -320,6 +342,90 @@ mod tests {
             ]
         );
         assert_eq!(b.chats()[1].section, Section::Groups);
+    }
+
+    /// The addresses a new mail to each chat goes to, and the address it is from.
+    fn mail(book: &Book) -> Vec<(Vec<String>, String)> {
+        let to = |c: &Chat| c.to.iter().map(|p| p.email.clone()).collect();
+        book.chats().into_iter().map(|c| (to(&c), c.from)).collect()
+    }
+
+    #[test]
+    fn a_new_mail_goes_to_the_people_of_the_chat_from_the_address_they_wrote_to() {
+        let alias = || a("", "alias@example.com");
+        let b = book(vec![
+            thread(1, lina(), &[me()]),
+            thread(2, lina(), &[omar(), alias()]),
+            thread(3, alias(), &[omar()]),
+            // A list: no own address is in its mail.
+            thread(4, a("", "team@lists.example.org"), &[]),
+        ]);
+        let one = |to: &[&str], from: &str| {
+            let to = to.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>();
+            (to, from.to_owned())
+        };
+        assert_eq!(
+            mail(&b),
+            [
+                one(&["team@lists.example.org"], ""),
+                one(&["omar@example.org"], "alias@example.com"),
+                one(
+                    &["lina@example.com", "omar@example.org"],
+                    "alias@example.com"
+                ),
+                one(&["lina@example.com"], "ME@example.com"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_newest_thread_with_an_own_address_says_who_a_new_mail_is_from() {
+        let alias = a("", "alias@example.com");
+        let b = book(vec![
+            thread(1, lina(), &[me()]),
+            thread(2, lina(), &[alias]),
+            // In Bcc: the thread names no address of the Account.
+            thread(3, lina(), &[]),
+        ]);
+        assert_eq!(b.chats()[0].from, "alias@example.com");
+    }
+
+    #[test]
+    fn a_new_mail_never_goes_to_an_own_address_of_any_account() {
+        let work = || a("Me at work", "Me@Work.example");
+        let b = book(vec![
+            thread(1, me(), &[work()]),
+            thread(2, lina(), &[me(), work()]),
+            thread(3, me(), &[me()]),
+        ]);
+        let chats = b.chats();
+        assert!(
+            chats[0].people.is_empty() && chats[0].to.is_empty(),
+            "me only"
+        );
+        assert_eq!(
+            chats[1].people.len(),
+            2,
+            "the chat still shows who is on it"
+        );
+        assert_eq!(chats[1].to.len(), 1);
+        assert_eq!(chats[1].to[0].email, "lina@example.com");
+        assert_eq!(chats[2].people.len(), 1);
+        assert!(chats[2].to.is_empty(), "my other account only");
+    }
+
+    #[test]
+    fn the_same_person_in_two_accounts_gets_mail_from_the_account_of_the_chat() {
+        let at_work = ChatThread {
+            account: WORK,
+            ..thread(2, lina(), &[a("", "me@work.example")])
+        };
+        let b = book(vec![thread(1, lina(), &[me()]), at_work]);
+        let chats = b.chats();
+        assert_eq!((chats[0].account, chats[1].account), (WORK, ME));
+        assert_eq!(chats[0].from, "me@work.example");
+        assert_eq!(chats[1].from, "ME@example.com");
+        assert_eq!(chats[0].to, chats[1].to);
     }
 
     #[test]
