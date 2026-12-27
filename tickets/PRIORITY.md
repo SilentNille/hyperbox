@@ -29,3 +29,5 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 20 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | A real fault in the app: a setting shows no value. Needs a decision of the owner. |
 | 21 | T-021 | Keyboard focus on macOS | P2 | Medium | M | T-018 | Tab skips buttons with the Mac's default setting. |
 | 22 | T-022 | Crash in software drawing | P2 | Low | S | T-018 | Only where the graphics do not start. |
+| 23 | T-023 | Settings choices follow a change from elsewhere | P2 | Low | S | T-004 | Found while T-004 was tested. |
+| 24 | T-024 | Two flaky QML tests | P2 | Low | S | T-018 | Found while T-004 was checked. |

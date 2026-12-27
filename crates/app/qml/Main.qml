@@ -150,6 +150,8 @@ Window {
         // classic | islands | inverted
         property string layout: "classic"
         property string readingPane: "right"
+        // classic (threads in folders) | chat (one entry for each contact, docs/adr/0031)
+        property string mailView: "classic"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -993,6 +995,7 @@ Window {
                 readingVisible: !window.calendarOpen && window.lookingAtMail && !window.settingsOpen && !window.adding
                 readingPane: appearanceSettings.readingPane
                 onReadingPaneRequested: v => appearanceSettings.readingPane = v
+                chatMode: appearanceSettings.mailView === "chat"
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle

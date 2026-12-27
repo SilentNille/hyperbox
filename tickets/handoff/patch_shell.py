@@ -8,11 +8,8 @@ def sub(p, pairs):
 A="crates/app/qml/AppShell.qml"
 sub(A,[
 # properties
-('''    signal readingPaneRequested(string value)
-''','''    signal readingPaneRequested(string value)
-    // Chat mode (docs/adr/0031): the chats take the sidebar's place and one chat the thread list's;
-    // the thread pane shows the replies. false: Classic.
-    property bool chatMode: false
+('''    property bool chatMode: false
+''','''    property bool chatMode: false
     // In chat mode, the person went to the folders: they show as in Classic.
     property bool chatFolders: false
     property string chatKey: ""
@@ -259,50 +256,6 @@ sub(A,[
     // The header of a thread from its list row: { subject, tone, account, address }, or null.
 '''),
 ])
-sub("crates/app/qml/Main.qml",[
-('        property string readingPane: "right"\n','        property string readingPane: "right"\n        // classic (threads in folders) | chat (one entry for each contact, docs/adr/0031)\n        property string mailView: "classic"\n'),
-('                readingPane: appearanceSettings.readingPane\n','                readingPane: appearanceSettings.readingPane\n                chatMode: appearanceSettings.mailView === "chat"\n'),
-])
-sub("crates/app/qml/SettingsPages.qml",[
-('''        // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).
-''','''        SettingGroup {
-            title: qsTr("Mail view")
-            SettingCard {
-                SettingRow {
-                    title: qsTr("Show mail as")
-                    description: qsTr("Classic lists threads in folders. Chat has one entry for each contact, with the replies as threads.")
-                    Segmented {
-                        objectName: "mailViewControl"
-                        Layout.preferredWidth: Theme.px(200)
-                        label: qsTr("Mail view")
-                        options: [
-                            { value: "classic", label: qsTr("Classic") },
-                            { value: "chat", label: qsTr("Chat") }
-                        ]
-                        value: root.appearance.mailView
-                        onActivated: v => root.appearance.mailView = v
-                    }
-                }
-            }
-        }
-        // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).
-'''),
-])
-sub("crates/app/src/migrate/file/settings.rs",[('    ("appearance/readingPane", Choice(&["right", "bottom"])),\n','    ("appearance/mailView", Choice(&["classic", "chat"])),\n    ("appearance/readingPane", Choice(&["right", "bottom"])),\n')])
-sub("crates/mcp/src/settings.rs",[('''    Key {
-        name: "reading_pane",
-''','''    Key {
-        name: "mail_view",
-        needs: Action::Appearance,
-        category: "appearance",
-        stored: "mailView",
-        kind: Kind::Choice(&[("classic", "classic"), ("chat", "chat")]),
-        default: r#""classic""#,
-        about: "Classic lists threads in folders; chat has one entry for each contact.",
-    },
-    Key {
-        name: "reading_pane",
-''')])
 P="crates/app/qml/ChatPane.qml"
 sub(P,[
 ('qsTr("%n replies", "", entry.replies).replace(/^1 replies$/, qsTr("1 reply"))','entry.replies === 1 ? qsTr("1 reply") : qsTr("%1 replies").arg(entry.replies)'),

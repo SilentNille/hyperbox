@@ -60,6 +60,7 @@ pub const KEYS: &[(&str, Kind)] = &[
         "appearance/layout",
         Choice(&["classic", "islands", "inverted"]),
     ),
+    ("appearance/mailView", Choice(&["classic", "chat"])),
     ("appearance/readingPane", Choice(&["right", "bottom"])),
     ("appearance/density", Choice(&["compact", "comfortable"])),
     ("appearance/accountStyle", Choice(&["bar", "dot", "icon"])),
@@ -404,6 +405,7 @@ mod tests {
     fn a_file_brings_only_known_settings_with_valid_values() {
         let all = [
             ("appearance/mode", json!("dark")),
+            ("appearance/mailView", json!("chat")),
             ("appearance/density", json!("huge")),
             ("compose/undoSend", json!("20")),
             ("advanced/editorCommand", json!("rm -rf ~")),
@@ -418,6 +420,7 @@ mod tests {
             taken(all.iter().map(|(n, v)| (*n, v))),
             [
                 ("appearance/mode".to_owned(), json!("dark")),
+                ("appearance/mailView".into(), json!("chat")),
                 ("compose/undoSend".into(), json!(20)),
                 ("privacy/imagesFrom".into(), json!(["ana@example.com"])),
             ]

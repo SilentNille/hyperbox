@@ -19,5 +19,6 @@ In Chat, the left column lists the chats of the chosen account, newest first.
 ## Done when
 - [ ] A QML test clicks a chat, filters, opens a section and goes to the folders.
 - [ ] Captures in both themes.
+- [ ] A change of Mail view in Settings changes what the open window shows, both ways (left open by T-004).
 
 ## Log

@@ -19,6 +19,8 @@ AppFrame {
     // bottom (under it). Main.qml keeps it.
     property string readingPane: "right"
     signal readingPaneRequested(string value)
+    // Settings › Appearance › Mail view: Chat (docs/adr/0031); false: Classic. Main.qml keeps it.
+    property bool chatMode: false
     // The pane is open or closed as the person left it, the same for right and bottom.
     property bool paneOpen: true
     // Full view, a toggle in the pane (ReaderToolbar) for either layout: the list has the window,
