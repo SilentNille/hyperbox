@@ -38,19 +38,27 @@ impl Platform for MacOS {
     /// real windows share the desktop's one keyboard focus, and the person's Keyboard navigation
     /// setting decides what Tab reaches. A test in a real window draws one pixel per point, as on
     /// every machine; a picture shows what the GPU draws at the screen's own scale.
+    ///
+    /// The macOS controls have no file dialog without the Cocoa platform; Fusion is Qt's style on
+    /// Linux. QML's garbage collector runs in one go: in slices it drops properties of live objects
+    /// (QTBUG-152364), on a Mac in a few tests of each full run, each time in other ones. So a test
+    /// here does not find that fault of the app.
     fn capture_stage(&self, of: Captured) -> CaptureStage {
         let window = CaptureStage {
             qt_platform: "cocoa",
             ..CaptureStage::OFFSCREEN
         };
+        const WHOLE_COLLECTIONS: (&str, &str) = ("QV4_GC_TIMELIMIT", "0");
         match of {
             Captured::Picture => window,
             Captured::Test => CaptureStage {
                 backend: "software",
+                qt_env: &[WHOLE_COLLECTIONS, ("QT_QUICK_CONTROLS_STYLE", "Fusion")],
                 ..CaptureStage::OFFSCREEN
             },
             Captured::WindowTest => CaptureStage {
                 screen_scale: ffi::hyperbox_app_screen_scale(),
+                qt_env: &[WHOLE_COLLECTIONS],
                 ..window
             },
         }

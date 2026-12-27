@@ -47,6 +47,11 @@ fn main() {
         if let Some(backend) = hyperbox::platform::current().capture_rhi_backend() {
             hyperbox::platform::set_qt_env("QSG_RHI_BACKEND", backend);
         }
+        for (name, value) in stage.qt_env {
+            if std::env::var_os(name).is_none() {
+                hyperbox::platform::set_qt_env(name, value);
+            }
+        }
         hyperbox::platform::set_qt_env("QT_FORCE_STDERR_LOGGING", "1");
         // `HYPERBOX_CAPTURE_SCALE=1.6` runs at a desktop scale: sizes in device px (a web view's
         // texture) differ from the logical ones only then.
@@ -111,7 +116,7 @@ fn main() {
         hyperbox::set_identity(app);
     }
     if own_window {
-        hyperbox::qml_dev::keep_window_focus();
+        hyperbox::qml_dev::keep_windows_active();
     }
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {

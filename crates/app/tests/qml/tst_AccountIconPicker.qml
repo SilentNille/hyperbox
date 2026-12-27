@@ -1,4 +1,3 @@
-// mac-window: it opens the system's file dialog
 import QtQuick
 import QtTest
 import Hyperbox

@@ -85,9 +85,9 @@ void hyperbox_app_load_qml_from_source(QQmlApplicationEngine &engine, const QStr
 
 namespace {
 
-// Drops "no window has the focus" while the focused window still shows: another app took the
-// desktop's focus.
-class FocusKeeper final : public QWindowSystemEventHandler
+// Drops what the desktop does to a window that still shows: "no window has the focus" (another app
+// took it) and "not exposed" (another window covers it, and Qt would stop to lay out and draw).
+class WindowKeeper final : public QWindowSystemEventHandler
 {
 public:
     bool sendEvent(QWindowSystemInterfacePrivate::WindowSystemEvent *event) override
@@ -98,15 +98,20 @@ public:
                 && now->isVisible())
                 return true;
         }
+        if (event->type == QWindowSystemInterfacePrivate::Expose) {
+            const auto *expose = static_cast<QWindowSystemInterfacePrivate::ExposeEvent *>(event);
+            if (!expose->isExposed && expose->window && expose->window->isVisible())
+                return true;
+        }
         return QWindowSystemEventHandler::sendEvent(event);
     }
 };
 
 } // namespace
 
-void hyperbox_app_keep_window_focus()
+void hyperbox_app_keep_windows_active()
 {
-    static FocusKeeper keeper;
+    static WindowKeeper keeper;
     QWindowSystemInterfacePrivate::installWindowSystemEventHandler(&keeper);
     // The desktop may never give the first window the focus, or the next one after a window goes.
     auto *timer = new QTimer(qGuiApp);
