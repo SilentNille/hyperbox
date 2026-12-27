@@ -249,9 +249,13 @@ Item {
             ...rest("after the delete", () => {
                 check(test.onScreen(), "its message is on the screen")
                 test.marked("after a delete")
+                test.rows.contentY -= 2500
+            }),
+            ...rest("much older messages", () => test.openMessage(2)),
+            { what: "a thread far up", until: () => test.beside, then: () => {
                 const other = test.chat("groups", "Dana Fikri, Lina Haddad, Omar Farouk").key
                 test.shell.openChat(other)
-            }),
+            } },
             { what: "another chat closes the thread", until: () => test.closed && test.shell.chatKey !== test.lina && test.shell.currentThread < 0,
               then: () => test.shell.navigateBack() },
             { what: "Back brings the chat and its thread", until: () => test.beside && test.shell.chatKey === test.lina, then: () => {} },

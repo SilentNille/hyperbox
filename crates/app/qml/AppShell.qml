@@ -1198,8 +1198,6 @@ AppFrame {
             if (root.chatOpening && root.chatActive) {
                 root.chatOpening = false
                 root.chatPane.showNewest()
-                // Its thread was found before the messages were there.
-                if (list.currentIndex >= 0) root.chatPane.reveal(list.currentIndex)
             }
             if (root.selectPendingThread()) {
                 root.pickFirst = false
