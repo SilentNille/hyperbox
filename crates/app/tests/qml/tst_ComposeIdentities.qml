@@ -78,6 +78,11 @@ Item {
                   const id = test.gmail.id
                   MailService.setSenderName(id, "Sam Rivera")
                   MailService.saveIdentity(id, "help@example.com", "Hyperbox help")
+              } },
+            // Each save runs on its own: a signature needs its address to be there.
+            { what: "the alias is saved", until: () => test.updates === 2,
+              then: () => {
+                  const id = test.gmail.id
                   // The first form, as the composer's editor kept it.
                   MailService.saveSignature(id, "sam@example.com", JSON.stringify({ html: "<p>Sam</p>", forNew: true, forReplies: true, aboveQuote: true }))
                   MailService.saveSignature(id, "help@example.com", JSON.stringify({ v: 2, design: "plain", fields: { name: "Help team" },

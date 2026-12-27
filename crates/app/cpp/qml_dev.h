@@ -16,3 +16,8 @@ void hyperbox_app_enable_qml_debugging();
 // anything.
 void hyperbox_app_load_qml_from_source(QQmlApplicationEngine &engine, const QString &appDir,
                                       const QString &uiDir);
+
+// The test host in a real window: while another app has the desktop's keyboard focus, Qt still
+// takes one of this app's windows as the focused one, so shortcuts and focus rings work. The
+// desktop's focus stays where the person put it. Call after the QGuiApplication exists.
+void hyperbox_app_keep_window_focus();

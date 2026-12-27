@@ -54,6 +54,8 @@ QML tests take these marks in their first lines:
 - `// nightly`: the test measures speed (it depends on the machine's load); it runs only in the
   nightly run (`hb.py qmltest --nightly`, or `HYPERBOX_QML_NIGHTLY=1` for `cargo test`), never in
   the gate.
+- `// mac-window: <why>`: on macOS the test runs in a real window, alone, after the others
+  (`docs/agents/macos.md`, "QML tests"). It changes nothing on Linux.
 - `// quarantine: <why>`: the test fails on some machines for a known reason that is not fixed
   yet. It still runs in every gate and its failure prints (`hb: QUARANTINED`), but it fails no
   run. Each one is a bug: fix it and remove the mark. Now in quarantine:

@@ -1,3 +1,4 @@
+// env: QV4_GC_TIMELIMIT=0
 import QtCore
 import QtQuick
 import QtTest

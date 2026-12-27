@@ -26,3 +26,6 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 17 | T-013 | Merge contacts | P2 | Medium | M | T-009 | Fixes grouping when one person has several addresses. |
 | 18 | T-014 | Calendar event from a chat | P2 | Medium | S | T-007 | The calendar exists; this joins it to the chat. |
 | 19 | T-019 | The Rust gate passes on this Mac | P1 | Medium | S | T-002 | Found while T-017 was checked. |
+| 20 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | A real fault in the app: a setting shows no value. Needs a decision of the owner. |
+| 21 | T-021 | Keyboard focus on macOS | P2 | Medium | M | T-018 | Tab skips buttons with the Mac's default setting. |
+| 22 | T-022 | Crash in software drawing | P2 | Low | S | T-018 | Only where the graphics do not start. |

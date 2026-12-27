@@ -21,6 +21,7 @@ mod ffi {
             app_dir: &QString,
             ui_dir: &QString,
         );
+        fn hyperbox_app_keep_window_focus();
     }
 }
 
@@ -54,4 +55,10 @@ pub fn load_qml_from_source(engine: std::pin::Pin<&mut QQmlApplicationEngine>) {
         &QString::from(app.to_string_lossy().as_ref()),
         &QString::from(ui.to_string_lossy().as_ref()),
     );
+}
+
+/// Keeps one of this app's windows the focused one for Qt while another app has the desktop's
+/// keyboard focus (`hyperbox-capture`). Call after the QGuiApplication exists.
+pub fn keep_window_focus() {
+    ffi::hyperbox_app_keep_window_focus();
 }

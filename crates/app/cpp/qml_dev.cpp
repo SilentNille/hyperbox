@@ -1,7 +1,11 @@
 #include "qml_dev.h"
 
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
+#include <QtGui/qpa/qwindowsysteminterface_p.h>
 #include <QtQml/QQmlAbstractUrlInterceptor>
 #include <QtQml/QQmlDebuggingEnabler>
 
@@ -77,4 +81,42 @@ void hyperbox_app_load_qml_from_source(QQmlApplicationEngine &engine, const QStr
     engine.addUrlInterceptor(interceptor);
     // The engine does not own interceptors; this one lives as long as the engine.
     QObject::connect(&engine, &QObject::destroyed, [interceptor] { delete interceptor; });
+}
+
+namespace {
+
+// Drops "no window has the focus" while the focused window still shows: another app took the
+// desktop's focus.
+class FocusKeeper final : public QWindowSystemEventHandler
+{
+public:
+    bool sendEvent(QWindowSystemInterfacePrivate::WindowSystemEvent *event) override
+    {
+        if (event->type == QWindowSystemInterfacePrivate::FocusWindow) {
+            const QWindow *now = QGuiApplication::focusWindow();
+            if (!static_cast<QWindowSystemInterfacePrivate::FocusWindowEvent *>(event)->focused && now
+                && now->isVisible())
+                return true;
+        }
+        return QWindowSystemEventHandler::sendEvent(event);
+    }
+};
+
+} // namespace
+
+void hyperbox_app_keep_window_focus()
+{
+    static FocusKeeper keeper;
+    QWindowSystemInterfacePrivate::installWindowSystemEventHandler(&keeper);
+    // The desktop may never give the first window the focus, or the next one after a window goes.
+    auto *timer = new QTimer(qGuiApp);
+    QObject::connect(timer, &QTimer::timeout, timer, [] {
+        if (QGuiApplication::focusWindow())
+            return;
+        for (QWindow *window : QGuiApplication::topLevelWindows()) {
+            if (window->isVisible())
+                return QWindowSystemInterface::handleFocusWindowChanged(window);
+        }
+    });
+    timer->start(10);
 }

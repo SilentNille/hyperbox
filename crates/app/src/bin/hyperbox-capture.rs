@@ -18,24 +18,25 @@ fn main() {
     }
     // Engine warnings on stderr, as the app logs them; no log file.
     hyperbox::diagnostics::start_stderr();
+    let captured = match test_marks() {
+        None => Captured::Picture,
+        Some(marks) if marked(&marks, "mac-window:") => Captured::WindowTest,
+        Some(_) => Captured::Test,
+    };
+    // `HYPERBOX_CAPTURE_PLATFORM=wayland` runs on a real compositor instead, such as a headless
+    // Weston, for what the offscreen platform cannot show (a real GPU, the desktop's scale).
+    let named = std::env::var("HYPERBOX_CAPTURE_PLATFORM").ok();
+    let stage = if named.is_some() {
+        CaptureStage::OFFSCREEN
+    } else {
+        hyperbox::platform::current().capture_stage(captured)
+    };
+    let own_window = captured == Captured::WindowTest && stage.qt_platform != "offscreen";
     // Same pixels on every machine: no desktop window, no scaling, no desktop theme. The GPU
     // renderer where the offscreen platform would fall back to software (the platform says
     // which). Qt logs go to stderr, not the journal.
     // SAFETY: no other thread exists yet.
     unsafe {
-        let captured = match test_marks() {
-            None => Captured::Picture,
-            Some(marks) if marked(&marks, "mac-window:") => Captured::WindowTest,
-            Some(_) => Captured::Test,
-        };
-        // `HYPERBOX_CAPTURE_PLATFORM=wayland` runs on a real compositor instead, such as a headless
-        // Weston, for what the offscreen platform cannot show (a real GPU, the desktop's scale).
-        let named = std::env::var("HYPERBOX_CAPTURE_PLATFORM").ok();
-        let stage = if named.is_some() {
-            CaptureStage::OFFSCREEN
-        } else {
-            hyperbox::platform::current().capture_stage(captured)
-        };
         let platform = named.unwrap_or_else(|| stage.qt_platform.into());
         hyperbox::platform::set_qt_env("QT_QPA_PLATFORM", platform);
         // `HYPERBOX_CAPTURE_BACKEND=software` draws with the processor, as the app does where the
@@ -108,6 +109,9 @@ fn main() {
     hyperbox::install_wheel_debug();
     if let Some(app) = app.as_mut() {
         hyperbox::set_identity(app);
+    }
+    if own_window {
+        hyperbox::qml_dev::keep_window_focus();
     }
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {
