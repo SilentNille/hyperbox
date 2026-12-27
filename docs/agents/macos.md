@@ -1,5 +1,9 @@
 # macOS (docs/adr/0021)
 
+## Build on a developer's Mac
+- Qt 6.12.0 from Qt's own builds, with no Qt account: `uvx --from aqtinstall aqt install-qt mac desktop 6.12.0 clang_64 -m qtmultimedia qtshadertools -O ~/Qt`. Also `brew install icu4c` and `cargo install sccache --locked`.
+- Before `hb.py`: `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake`.
+
 ## Build on the Mac mini
 - `ssh mac-mini` (the `mac-mini` skill); `source ~/hyperbox-env.sh` sets the paths. Always source it before `hb.py`: without `QMAKE`, `hb.py` finds Homebrew's Qt and cleans the C++ packages.
 - Qt 6.12.0 comes from Qt's own builds in `~/Qt` (`QMAKE=~/Qt/6.12.0/macos/bin/qmake`). Homebrew's Qt packages do not match each other and crash QML at load. Also `brew install icu4c dotnet@10`, and Rust from rustup. The source is an rsync copy in `~/code/hyperbox`.
