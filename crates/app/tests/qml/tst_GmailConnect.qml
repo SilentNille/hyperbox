@@ -164,6 +164,8 @@ Item {
                   check(flow.primaryButton.text === "Continue with Google" && flow.primaryButton.icon.name === "google", "Continue with Google")
                   click(flow.changeFileButton)
                   check(test.chose === 2, "Change opens the dialog")
+                  // A click gives a button no focus on macOS.
+                  flow.stepsToggle.forceActiveFocus()
                   click(flow.stepsToggle)
               } },
             { what: "Show all steps: the four steps, focus stays", until: () => flow.ownSteps,

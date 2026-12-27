@@ -41,6 +41,37 @@ pub enum TitleBar {
     AppFrame,
 }
 
+/// What `hyperbox-capture` shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Captured {
+    /// A picture of a screen.
+    Picture,
+    /// A QML test (`tst_*.qml`).
+    Test,
+    /// A QML test marked `// mac-window: <why>`: it needs a real window on macOS.
+    WindowTest,
+}
+
+/// The Qt platform of `hyperbox-capture`, its scene graph backend, the scale of the screen,
+/// which the host takes back out (1: nothing to take out), and Qt variables to set where the
+/// environment does not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaptureStage {
+    pub qt_platform: &'static str,
+    pub backend: &'static str,
+    pub screen_scale: f64,
+    pub qt_env: &'static [(&'static str, &'static str)],
+}
+
+impl CaptureStage {
+    pub const OFFSCREEN: CaptureStage = CaptureStage {
+        qt_platform: "offscreen",
+        backend: "rhi",
+        screen_scale: 1.0,
+        qt_env: &[],
+    };
+}
+
 /// What a double click on a window's title bar does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleBarClick {
@@ -90,6 +121,11 @@ pub trait Platform: Sync {
     /// OpenGL, and a forced OpenGL ends the threaded render loop in `-[NSOpenGLContext setView:]`.
     fn capture_rhi_backend(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Where `hyperbox-capture` draws, where `HYPERBOX_CAPTURE_PLATFORM` names no Qt platform.
+    fn capture_stage(&self, _of: Captured) -> CaptureStage {
+        CaptureStage::OFFSCREEN
     }
 
     /// The tray icon's form here (`crate::tray`): a StatusNotifierItem, the menu bar item, or

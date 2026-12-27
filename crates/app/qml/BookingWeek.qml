@@ -156,7 +156,8 @@ Surface {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 10
-        activeFocusOnTab: !root.locked
+        // Qt refuses to take the focused item out of the Tab order: a lock counts once the focus left.
+        activeFocusOnTab: !root.locked || activeFocus
         Accessible.role: Accessible.Slider
         Accessible.name: (edge === "start" ? qsTr("Start on %1") : qsTr("End on %1")).arg(BookingKit.dayLongNames[dayIndex])
         Accessible.description: BookingKit.clock(value)

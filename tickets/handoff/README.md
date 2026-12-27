@@ -3,20 +3,19 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001, T-002.
-- T-017: code finished on `ticket/017-no-upstream-updates`, **not merged** (see its Log: `tst_Settings` is open).
-- T-003: code on `ticket/003-group-mail-into-chats` (branched from the T-017 branch), commit "WIP". Core and store parts are tested, the app part never compiled.
+- Done, merged, pushed: T-001, T-002, T-017, T-018.
+- T-003: code on `ticket/003-group-mail-into-chats` (branched from the T-017 branch before it was finished: merge `main` into it), commit "WIP". Core and store parts are tested, the app part never compiled.
 - T-004 to T-007: `ChatList.qml` and `ChatPane.qml` are drafts in the same WIP commit, never run. Their wiring is `patch_shell.py`, never run in the app.
 - T-008 to T-016: not started.
 
 ## Running things on this Mac
-- `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake CARGO_BUILD_JOBS=6 HYPERBOX_CAPTURE_PLATFORM=cocoa` before `hb.py`. No `timeout` command. zsh fails on an unmatched glob.
+- `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake CARGO_BUILD_JOBS=6` before `hb.py`. Do not set `HYPERBOX_CAPTURE_PLATFORM`: the tests then open real windows and fail (`docs/agents/macos.md`, "QML tests"). No `timeout` command. zsh fails on an unmatched glob.
 - A Rust change in the app crate costs a rebuild of `hyperbox-capture` (`cargo build -p hyperbox --bin hyperbox-capture`) before a QML test sees it; the first full build took 3.5 min. A QML change needs no build. New QML files go in `qml_files` and new bridge files in the Rust list of `crates/app/build.rs`.
 - Do not edit sources while a build runs.
-- **QML tests open real windows here and share one keyboard focus.** Run them one at a time. A test that waits for focus can fail when another window takes it: run it again alone before you believe it, and say so in the Log.
 - `hb.py` in an exported copy of `main` still loads the QML of the folder the binary was built in, so it is no baseline for QML.
 - Classic baseline captures from unchanged QML: `target/chat-baseline/thread-{dark,light}-classic-right-1440x900.png` (gitignored). Same command: `python3 tools/hb.py capture crates/app/tests/capture/LayoutsApp.qml <dir>/thread-dark-classic-right-1440x900.png 1440 900 dark`.
 - `hb.py run` starts `target/debug/Hyperbox Devel.app/Contents/MacOS/hyperbox --demo`; set `HYPERBOX_HOME` to a scratch folder and stop it by that path.
+- The Rust gate does not pass cleanly on this Mac: see T-019. QML tests: the list of what remains is in T-018.
 - Known flake under load: `hyperbox-store` `a_week_query_over_10_000_items_takes_under_5_ms` (passed 3 of 3 alone).
 - `cargo-nextest`, `sccache`, `icu4c` and Qt 6.12.0 are installed.
 

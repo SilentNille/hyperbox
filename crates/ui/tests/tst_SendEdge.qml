@@ -1,3 +1,4 @@
+// mac-window: the GPU draws the edge light
 import QtQuick
 import QtTest
 import Hyperbox.Ui

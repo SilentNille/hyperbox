@@ -46,3 +46,9 @@ int hyperbox_app_title_bar_double_click()
         return 2;
     return 1;
 }
+
+double hyperbox_app_screen_scale()
+{
+    NSScreen *screen = NSScreen.screens.firstObject;
+    return screen ? screen.backingScaleFactor : 1;
+}

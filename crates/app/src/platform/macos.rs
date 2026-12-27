@@ -1,7 +1,7 @@
 //! macOS: Qt's Cocoa theme (native dialogs and menus), the Dock badge and the menu bar item in
 //! place of a tray, the background priority class, the system's memory pressure.
 
-use super::Platform;
+use super::{CaptureStage, Captured, Platform};
 use crate::tray::TrayBackend;
 
 pub mod dock;
@@ -32,6 +32,36 @@ pub unsafe extern "C" fn hyperbox_app_open_link(link: *const std::ffi::c_char) {
 impl Platform for MacOS {
     fn qt_platform_theme(&self) -> Option<&'static str> {
         None
+    }
+
+    /// A QML test runs offscreen, drawn by the processor (the offscreen platform has no GPU here):
+    /// real windows share the desktop's one keyboard focus, and the person's Keyboard navigation
+    /// setting decides what Tab reaches. A test in a real window draws one pixel per point, as on
+    /// every machine; a picture shows what the GPU draws at the screen's own scale.
+    ///
+    /// The macOS controls have no file dialog without the Cocoa platform; Fusion is Qt's style on
+    /// Linux. QML's garbage collector runs in one go: in slices it drops properties of live objects
+    /// (QTBUG-152364), on a Mac in a few tests of each full run, each time in other ones. So a test
+    /// here does not find that fault of the app.
+    fn capture_stage(&self, of: Captured) -> CaptureStage {
+        let window = CaptureStage {
+            qt_platform: "cocoa",
+            ..CaptureStage::OFFSCREEN
+        };
+        const WHOLE_COLLECTIONS: (&str, &str) = ("QV4_GC_TIMELIMIT", "0");
+        match of {
+            Captured::Picture => window,
+            Captured::Test => CaptureStage {
+                backend: "software",
+                qt_env: &[WHOLE_COLLECTIONS, ("QT_QUICK_CONTROLS_STYLE", "Fusion")],
+                ..CaptureStage::OFFSCREEN
+            },
+            Captured::WindowTest => CaptureStage {
+                screen_scale: ffi::hyperbox_app_screen_scale(),
+                qt_env: &[WHOLE_COLLECTIONS],
+                ..window
+            },
+        }
     }
 
     /// The menu bar item (`menubar`), with the new-mail count on the Dock icon (`dock`); a
