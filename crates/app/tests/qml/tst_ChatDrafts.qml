@@ -248,6 +248,9 @@ Item {
             { what: "a person who is not in the chat's mail any more", until: () => test.shell.chat?.to.length === 1, then: () => {
                 test.holds(test.pair, "Both of you", "the text keeps its people")
                 test.check(test.find(test.box, c => c.objectName === "chatDiffers") !== null, "and the box says so")
+                test.box.focusText()
+                test.type("!")
+                test.holds(test.pair, "Both of you!", "more letters change no people")
                 test.box.send()
             } },
             { what: "it goes to those the box named", until: () => test.outbox.length === 1 && test.chats.states[test.pair] === undefined, then: () => {
@@ -256,7 +259,7 @@ Item {
                 test.flow.undo(test.outbox[0].id)
             } },
             { what: "undone", until: () => test.settled() && test.text(test.pair) !== "", then: () => {
-                test.holds(test.pair, "Both of you", "undone")
+                test.holds(test.pair, "Both of you!", "undone")
                 MailService.removeIdentity(2, "karim.mansour@example.org")
                 MailService.saveIdentity(1, "karim.mansour@example.org", "")
             } },
@@ -265,7 +268,7 @@ Item {
                 test.flow.toast.actionClicked()
             } },
             { what: "Open shows it", until: () => test.sheet.opened, then: () => {
-                test.check(test.sheetText() === "Both of you" && test.emails(test.flow.sheetState) === "karim.mansour@example.org,lina.haddad@example.com",
+                test.check(test.sheetText() === "Both of you!" && test.emails(test.flow.sheetState) === "karim.mansour@example.org,lina.haddad@example.com",
                            "with its people, got " + test.emails(test.flow.sheetState))
                 test.sheet.discardClicked()
                 MailService.removeIdentity(1, "karim.mansour@example.org")
