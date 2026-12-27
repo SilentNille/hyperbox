@@ -183,6 +183,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setQuery"]
         fn set_query(self: Pin<&mut ThreadListModel>, text: &QString);
+        /// Shows the Threads of a chat (`ChatBook` key) in place of the mailbox; empty shows the
+        /// mailbox again.
+        #[qinvokable]
+        #[cxx_name = "setChat"]
+        fn set_chat(self: Pin<&mut ThreadListModel>, key: &QString);
         /// Why `text` is not a query (the parser's message), or empty when it is one. The search
         /// field asks before a typed clause becomes a chip.
         #[qinvokable]
@@ -415,6 +420,8 @@ pub struct ThreadListModelRust {
     /// The newest reload that waits for the end of the hold, and when the hold began.
     held: Option<Loaded>,
     held_since: Option<Instant>,
+    /// The list reloads after each read of the chats: it showed one.
+    follows_chats: bool,
 }
 
 /// A reload's answer, as `apply_loaded` takes it.
@@ -456,16 +463,66 @@ struct View {
     search: Option<Query>,
     /// "Show only" (View options).
     only: display::Filters,
+    /// The chat whose Threads the list shows in place of the mailbox (docs/adr/0031), by key.
+    chat: Option<String>,
 }
 
 impl View {
+    /// The chat on show. A search covers all mail, also from a chat.
+    fn chat(&self) -> Option<&str> {
+        self.chat.as_deref().filter(|_| self.search.is_none())
+    }
+
+    /// The page of Threads of this view (`query` is [`View::query`]).
+    fn threads(
+        &self,
+        store: &dyn Store,
+        query: &Query,
+        page: Page,
+    ) -> hyperbox_core::contract::Result<Vec<ThreadRow>> {
+        if self.chat().is_none() {
+            return store.threads(query, page);
+        }
+        let mut rows = self.chat_rows(store, query)?;
+        if let Some(before) = page.before {
+            rows.retain(|r| (r.date, r.id) < before);
+        }
+        rows.truncate(page.limit as usize);
+        Ok(rows)
+    }
+
+    fn count(&self, store: &dyn Store, query: &Query) -> hyperbox_core::contract::Result<Count> {
+        if self.chat().is_none() {
+            return store.count(query);
+        }
+        let rows = self.chat_rows(store, query)?;
+        Ok(Count {
+            threads: rows.len() as u32,
+            unread: rows.iter().filter(|r| r.unread).count() as u32,
+        })
+    }
+
+    /// Every Thread of the chat that `query` holds, newest first.
+    // Each page reads all rows of the chat: a chat is short next to a mailbox.
+    fn chat_rows(
+        &self,
+        store: &dyn Store,
+        query: &Query,
+    ) -> hyperbox_core::contract::Result<Vec<ThreadRow>> {
+        let ids = self
+            .chat()
+            .map(crate::chat_book::threads)
+            .unwrap_or_default();
+        store.thread_rows(&store.matching_thread_ids(query, &ids)?)
+    }
+
     fn folders(
         &self,
         store: &dyn Store,
     ) -> hyperbox_core::contract::Result<Vec<(AccountId, Option<String>)>> {
         use hyperbox_core::contract::model::{FolderRole as Role, MailBackend};
         let mut result = Vec::new();
-        if self.search.is_some() {
+        if self.search.is_some() || self.chat.is_some() {
             return Ok(result);
         }
         for account in store.accounts()? {
@@ -529,6 +586,9 @@ impl View {
     /// The store query of the whole mailbox or search. A mailbox needs the Account's Folders
     /// and settings (its Archive), so it is made with the read.
     fn query_all(&self, store: &dyn Store) -> hyperbox_core::contract::Result<Query> {
+        if self.chat().is_some() {
+            return Ok(outside_trash_and_spam(Query::default()));
+        }
         match (&self.search, self.scope) {
             (Some(search), None) => Ok(search.clone()),
             (Some(search), Some(account)) => Ok(search.clone().and(Term::Account(account))),
@@ -552,7 +612,11 @@ impl View {
 /// The Threads of fired "Remind me if no reply" reminders that the view shows on top, with the
 /// time each fired: the Inbox of its Accounts, without a search or a filter.
 async fn pinned(s: &Service, view: &View) -> HashMap<ThreadId, i64> {
-    if view.mailbox != Mailbox::Inbox || view.search.is_some() || view.only.any() {
+    if view.mailbox != Mailbox::Inbox
+        || view.search.is_some()
+        || view.chat.is_some()
+        || view.only.any()
+    {
         return HashMap::new();
     }
     let left_out: HashSet<AccountId> = s
@@ -579,18 +643,23 @@ async fn pinned(s: &Service, view: &View) -> HashMap<ThreadId, i64> {
 
 /// A search as people mean it: Trash and Spam only when they ask for a Folder (`in:`).
 fn search(text: &str) -> hyperbox_core::contract::Result<Query> {
-    use hyperbox_core::contract::model::FolderRole;
-    use hyperbox_core::contract::query::{Clause, FolderRef, Term};
-    let mut query = hyperbox_core::contract::query::parse_search(text)?;
-    if !query.clauses.iter().any(|c| matches!(c.term, Term::In(_))) {
-        for role in [FolderRole::Trash, FolderRole::Spam] {
-            query.clauses.push(Clause {
-                negated: true,
-                term: Term::In(FolderRef::Role(role)),
-            });
-        }
+    let query = hyperbox_core::contract::query::parse_search(text)?;
+    if query.clauses.iter().any(|c| matches!(c.term, Term::In(_))) {
+        return Ok(query);
     }
-    Ok(query)
+    Ok(outside_trash_and_spam(query))
+}
+
+pub(crate) fn outside_trash_and_spam(mut query: Query) -> Query {
+    use hyperbox_core::contract::model::FolderRole;
+    use hyperbox_core::contract::query::{Clause, FolderRef};
+    for role in [FolderRole::Trash, FolderRole::Spam] {
+        query.clauses.push(Clause {
+            negated: true,
+            term: Term::In(FolderRef::Role(role)),
+        });
+    }
+    query
 }
 
 /// By Thread of a send on its way: its row as the store lists it, and its Messages.
@@ -754,6 +823,7 @@ impl qobject::ThreadListModel {
                 Vec::new()
             };
         let sending = self.sending_ids();
+        let in_chat = view.chat().is_some();
         let number = self.started + 1;
         self.as_mut().rust_mut().started = number;
         let qt = self.qt_thread();
@@ -798,8 +868,8 @@ impl qobject::ThreadListModel {
                         ));
                     }
                     let query = view.query(store)?;
-                    let mut threads = store.threads(&query, page)?;
-                    let matches = store.count(&query)?;
+                    let mut threads = view.threads(store, &query, page)?;
+                    let matches = view.count(store, &query)?;
                     if !view.only.any() {
                         // The Threads of fired reminders are on top; one the store's Inbox
                         // does not hold counts as a kept row.
@@ -815,7 +885,7 @@ impl qobject::ThreadListModel {
                         return Ok((threads, total, matches, extra, folders, None, sending));
                     }
                     let all = view.query_all(store)?;
-                    let total = store.count(&all)?;
+                    let total = view.count(store, &all)?;
                     let got: HashSet<ThreadId> = threads.iter().map(|t| t.id).collect();
                     let missing: Vec<ThreadId> =
                         shown.into_iter().filter(|id| !got.contains(id)).collect();
@@ -836,6 +906,9 @@ impl qobject::ThreadListModel {
                     let mut rows = rows(s, threads);
                     for row in &mut rows {
                         row.no_reply = pinned_ids.contains(&row.thread.id);
+                    }
+                    if in_chat && let Err(e) = rows::add_openers(s, &mut rows).await {
+                        log::warn!("the first messages of a chat did not load: {e}");
                     }
                     let loaded = Loaded {
                         number,
@@ -944,6 +1017,10 @@ impl qobject::ThreadListModel {
             return Vec::new();
         }
         let mut ids: Vec<ThreadId> = self.sending.iter().map(|s| s.thread).collect();
+        if let Some(chat) = self.view.chat() {
+            let held: HashSet<ThreadId> = crate::chat_book::threads(chat).into_iter().collect();
+            ids.retain(|id| held.contains(id));
+        }
         ids.sort();
         ids.dedup();
         ids
@@ -1285,6 +1362,11 @@ impl qobject::ThreadListModel {
     }
 
     fn archive(self: Pin<&mut Self>, thread: f64) {
+        if self.view.chat().is_some() {
+            return self.act_in_place(thread, |s, id| async move {
+                crate::commands::archive(&s.engine, id).await.map(drop)
+            });
+        }
         self.act(thread, |s, id| async move {
             crate::commands::archive(&s.engine, id).await.map(drop)
         });
@@ -1305,6 +1387,13 @@ impl qobject::ThreadListModel {
         let target = FolderId(destination as i64);
         // Choosing the source again must never remove it.
         let remove = (source > 0.0 && source != destination).then_some(FolderId(source as i64));
+        if self.view.chat().is_some() {
+            return self.act_in_place(thread, move |s, id| async move {
+                crate::commands::move_to(&s.engine, id, vec![target], remove.into_iter().collect())
+                    .await
+                    .map(drop)
+            });
+        }
         self.act(thread, move |s, id| async move {
             crate::commands::move_to(&s.engine, id, vec![target], remove.into_iter().collect())
                 .await
@@ -1465,6 +1554,26 @@ impl qobject::ThreadListModel {
         });
     }
 
+    /// Runs `action` with the row in its place: a chat holds the Threads of every folder. A
+    /// Thread that went to Trash or Spam leaves with the next reload.
+    fn act_in_place<F, Fut>(self: Pin<&mut Self>, thread: f64, action: F)
+    where
+        F: FnOnce(&'static Service, ThreadId) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = hyperbox_core::contract::Result<()>> + Send + 'static,
+    {
+        if thread < 0.0 {
+            return;
+        }
+        let qt = self.qt_thread();
+        let s = service();
+        s.spawn_change(async move {
+            if let Err(e) = action(s, ThreadId(thread as i64)).await {
+                let text = e.to_string();
+                let _ = qt.queue(move |model| model.notice(QString::from(text.as_str())));
+            }
+        });
+    }
+
     fn query_problem(&self, text: &QString) -> QString {
         match search(&text.to_string()) {
             Ok(_) => QString::default(),
@@ -1591,6 +1700,42 @@ impl qobject::ThreadListModel {
             self.as_mut().rust_mut().generation += 1;
         }
         self.reload();
+    }
+
+    fn set_chat(mut self: Pin<&mut Self>, key: &QString) {
+        let key = key.to_string();
+        let chat = (!key.is_empty()).then_some(key);
+        if chat.is_some() && !self.follows_chats {
+            self.as_mut().rust_mut().follows_chats = true;
+            self.as_mut().follow_chats();
+        }
+        let view = View {
+            chat,
+            ..self.view.clone()
+        };
+        self.as_mut().rust_mut().mailbox_return_limit = 0;
+        if self.as_mut().show(view) {
+            self.reload();
+        }
+    }
+
+    /// Reads the chat on show again after each read of the chats: a new Thread is in its chat
+    /// only then.
+    fn follow_chats(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        let mut reads = crate::chat_book::changes();
+        service().spawn(async move {
+            while reads.changed().await.is_ok() {
+                let shown = qt.queue(|model| {
+                    if model.view.chat.is_some() {
+                        model.reload();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Makes `view` the one the list shows; true when it changed (the caller reloads). An

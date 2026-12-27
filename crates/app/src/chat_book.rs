@@ -51,17 +51,18 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use hyperbox_core::chats::{Book, Chat, ChatThread, Section};
+use hyperbox_core::chats::{Book, Chat, ChatThread, Opener, Section};
 use hyperbox_core::contract::Result;
-use hyperbox_core::contract::model::{AccountId, FolderRole, ThreadId};
-use hyperbox_core::contract::query::{Clause, FolderRef, Query, Term};
-use hyperbox_core::contract::store::Page;
-use hyperbox_store::chat_thread_in;
+use hyperbox_core::contract::model::{AccountId, FolderId, FolderRole, ThreadId};
+use hyperbox_core::contract::query::{Query, Term};
+use hyperbox_core::contract::store::{Page, Store};
+use hyperbox_store::{chat_thread_in, opener_in};
 use hyperbox_sync::Event;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
+use crate::compose::sender::own_addresses;
 use crate::service::{Service, service};
 
 /// The state of the reads: how many are in, and why the last one failed.
@@ -106,10 +107,9 @@ async fn keep_current(s: &'static Service) {
     let mut stale: Option<HashSet<AccountId>> = None; // None: every Account
     loop {
         let known: Vec<_> = accounts.borrow_and_update().values().cloned().collect();
-        let own = known.iter().map(|a| {
-            let aliases = a.identities.iter().map(|i| i.address.email.clone());
-            (a.id, std::iter::once(a.address.clone()).chain(aliases).collect())
-        });
+        let own = known
+            .iter()
+            .map(|a| (a.id, own_addresses(std::slice::from_ref(a))));
         book().set_accounts(own.collect::<Vec<_>>());
         let mut error = String::new();
         for a in known {
@@ -171,23 +171,44 @@ async fn read(s: &Service, account: AccountId) -> Result<Vec<ChatThread>> {
         return read;
     }
     s.engine
+        .read(move |store| read_contract(store, account))
+        .await
+}
+
+/// `SqliteStore::chat_threads` with the `Store` contract only. For a small store: one page holds
+/// it, and it reads every Message.
+fn read_contract(store: &dyn Store, account: AccountId) -> Result<Vec<ChatThread>> {
+    let hidden: Vec<FolderId> = store
+        .folders(account)?
+        .into_iter()
+        .filter(|f| matches!(f.role, Some(FolderRole::Trash | FolderRole::Spam)))
+        .map(|f| f.id)
+        .collect();
+    let page = Page {
+        before: None,
+        limit: 10_000,
+    };
+    let mut found = Vec::new();
+    for row in store.threads(&Query::default().and(Term::Account(account)), page)? {
+        let messages = store.thread(row.id)?;
+        let messages: Vec<_> = messages.iter().map(|(meta, _)| meta).collect();
+        found.extend(chat_thread_in(&row, &messages, &hidden));
+    }
+    Ok(found)
+}
+
+/// The first Message of each of these Threads.
+pub(crate) async fn openers(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<Opener>> {
+    let asked = ids.clone();
+    if let Some(read) = s.store_read(move |store| store.openers(&asked)).await {
+        return read;
+    }
+    s.engine
         .read(move |store| {
-            let mut query = Query::default().and(Term::Account(account));
-            query.clauses.extend(
-                [FolderRole::Trash, FolderRole::Spam].map(|role| Clause {
-                    negated: true,
-                    term: Term::In(FolderRef::Role(role)),
-                }),
-            );
-            // The demo's store is small: one page holds it.
-            let page = Page {
-                before: None,
-                limit: 10_000,
-            };
             let mut found = Vec::new();
-            for row in store.threads(&query, page)? {
-                let messages = store.thread(row.id)?;
-                found.extend(chat_thread_in(&row, messages.iter().map(|(meta, _)| meta)));
+            for id in ids {
+                let messages = store.thread(id)?;
+                found.extend(opener_in(id, messages.iter().map(|(meta, _)| meta)));
             }
             Ok(found)
         })
@@ -383,5 +404,62 @@ mod tests {
         assert_eq!(lina["people"]["total"], 1);
         assert_eq!(lina["people"]["chats"][0]["account"], 1);
         assert_eq!(lina["automated"]["total"], 0);
+    }
+    /// Both ways to read the chats give the same ones, on the demo's mail.
+    #[tokio::test]
+    async fn the_demo_and_a_store_file_have_the_same_chats() {
+        use hyperbox_core::contract::session::Session;
+        use hyperbox_demo::{DemoSource, demo_accounts};
+        use hyperbox_store::SqliteStore;
+        use hyperbox_sync::Engine;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mail.sqlite");
+        let store = Box::new(SqliteStore::open(&file).unwrap());
+        let queue = dir.path().join("queue.sqlite");
+        let engine = Engine::open(store, queue, Duration::ZERO).await.unwrap();
+        let mut accounts = Vec::new();
+        for account in demo_accounts() {
+            let id = engine.add_account(account.clone()).await.unwrap();
+            let source = Arc::new(DemoSource::new(account.tone));
+            engine
+                .start(id, Session::single(source), Duration::from_secs(3600))
+                .unwrap();
+            accounts.push((id, own_addresses(std::slice::from_ref(&account))));
+        }
+        let saved = SqliteStore::open(&file).unwrap();
+        let ids: Vec<AccountId> = accounts.iter().map(|(id, _)| *id).collect();
+        let mut book = Book::default();
+        let mut contract = Book::default();
+        const SECTIONS: [Section; 3] = [Section::People, Section::Groups, Section::Automated];
+        for _ in 0..100 {
+            book.set_accounts(accounts.clone());
+            contract.set_accounts(accounts.clone());
+            for &id in &ids {
+                book.replace(id, saved.chat_threads(id).unwrap());
+                contract.replace(
+                    id,
+                    engine.read(move |s| read_contract(s, id)).await.unwrap(),
+                );
+            }
+            let chats = book.chats();
+            let full = SECTIONS
+                .iter()
+                .all(|&section| chats.iter().any(|c| c.section == section));
+            if full && chats == contract.chats() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let chats = book.chats();
+        assert_eq!(chats, contract.chats());
+        for section in SECTIONS {
+            assert!(chats.iter().any(|c| c.section == section), "{section:?}");
+        }
+        for chat in &chats {
+            assert_eq!(book.threads(&chat.key), contract.threads(&chat.key));
+        }
     }
 }

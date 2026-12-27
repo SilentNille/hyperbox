@@ -26,6 +26,15 @@ pub struct ChatThread {
     pub recipients: Vec<Address>,
 }
 
+/// The first Message of a Thread that is not a draft: what the chat shows for the Thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opener {
+    pub thread: ThreadId,
+    pub from: Address,
+    pub date: Timestamp,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Section {
@@ -137,7 +146,10 @@ impl Book {
                     .or_insert(rank);
             }
         }
-        for t in self.threads.values() {
+        // Newest first, the id breaks a tie: a chat's first Thread here gives its line.
+        let mut threads: Vec<&ChatThread> = self.threads.values().collect();
+        threads.sort_by_key(|t| std::cmp::Reverse((t.date, t.id)));
+        for t in threads {
             let (section, people) = self.place(t);
             let key = key(t.account, section, people.keys());
             let chat = chats.entry(key.clone()).or_insert_with(|| Chat {
@@ -153,23 +165,16 @@ impl Book {
                         email: a.email.trim().to_owned(),
                     })
                     .collect(),
-                date: Timestamp::MIN,
+                date: t.date,
                 unread: 0,
-                snippet: String::new(),
-                own: false,
-                last: String::new(),
-            });
-            chat.unread += u32::from(t.unread);
-            // The id breaks a tie, so the same Threads always give the same line.
-            if (t.date, &t.snippet) > (chat.date, &chat.snippet) {
-                chat.date = t.date;
-                chat.snippet.clone_from(&t.snippet);
-                chat.own = self.is_own(t.account, &t.last_from.email);
-                chat.last = match t.last_from.name.as_deref().map(str::trim) {
+                snippet: t.snippet.clone(),
+                own: self.is_own(t.account, &t.last_from.email),
+                last: match t.last_from.name.as_deref().map(str::trim) {
                     Some(name) if !name.is_empty() => name.to_owned(),
                     _ => t.last_from.email.trim().to_owned(),
-                };
-            }
+                },
+            });
+            chat.unread += u32::from(t.unread);
         }
         let mut chats: Vec<Chat> = chats.into_values().collect();
         chats.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.key.cmp(&b.key)));

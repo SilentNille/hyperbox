@@ -16,6 +16,7 @@ pub mod attachment_files;
 pub mod attachment_kind;
 mod booking;
 mod calendar_week;
+pub mod chat_book;
 pub mod clock;
 pub mod commands;
 pub mod compose;

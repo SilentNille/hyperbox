@@ -7,6 +7,7 @@ use cxx_qt_lib::{QString, QVariant};
 use hyperbox_core::contract::model::{AccountId, ThreadId, ThreadRow};
 
 use super::selection;
+use crate::compose::sender::own_addresses;
 use crate::service::Service;
 use crate::view;
 
@@ -33,10 +34,15 @@ pub(super) enum Role {
     Checked,
     Group,
     NoReply,
+    OpenerFrom,
+    OpenerEmail,
+    OpenerDate,
+    OpenerText,
+    OpenerOwn,
 }
 
 impl Role {
-    pub(super) const ALL: [Role; 17] = [
+    pub(super) const ALL: [Role; 22] = [
         Role::ThreadId,
         Role::From,
         Role::Subject,
@@ -54,6 +60,11 @@ impl Role {
         Role::Checked,
         Role::Group,
         Role::NoReply,
+        Role::OpenerFrom,
+        Role::OpenerEmail,
+        Role::OpenerDate,
+        Role::OpenerText,
+        Role::OpenerOwn,
     ];
 
     pub(super) fn id(self) -> i32 {
@@ -85,6 +96,11 @@ impl Role {
             Role::Checked => "checked",
             Role::Group => "group",
             Role::NoReply => "noReply",
+            Role::OpenerFrom => "openerFrom",
+            Role::OpenerEmail => "openerEmail",
+            Role::OpenerDate => "openerDate",
+            Role::OpenerText => "openerText",
+            Role::OpenerOwn => "openerOwn",
         }
     }
 
@@ -112,6 +128,11 @@ impl Role {
             Role::Checked => QVariant::from(&false),
             Role::Group => QVariant::from(&QString::from(row.group.as_str())),
             Role::NoReply => QVariant::from(&row.no_reply),
+            Role::OpenerFrom => opener(row, |o| QVariant::from(&QString::from(o.from.as_str()))),
+            Role::OpenerEmail => opener(row, |o| QVariant::from(&QString::from(o.email.as_str()))),
+            Role::OpenerDate => opener(row, |o| QVariant::from(&(o.date as f64))),
+            Role::OpenerText => opener(row, |o| QVariant::from(&QString::from(o.text.as_str()))),
+            Role::OpenerOwn => opener(row, |o| QVariant::from(&o.own)),
         }
     }
 }
@@ -129,6 +150,56 @@ pub(super) struct Row {
     pub(super) group: String,
     /// A "Remind me if no reply" reminder fired for it: it shows "No reply yet".
     pub(super) no_reply: bool,
+    /// In a chat (docs/adr/0031): the Thread's first Message.
+    pub(super) opener: Option<Opener>,
+}
+
+/// The first Message of a Thread, as a chat shows it.
+#[derive(Clone, PartialEq)]
+pub(super) struct Opener {
+    pub(super) from: String,
+    pub(super) email: String,
+    pub(super) date: i64,
+    pub(super) text: String,
+    /// The person wrote it.
+    pub(super) own: bool,
+}
+
+fn opener(row: &Row, value: impl Fn(&Opener) -> QVariant) -> QVariant {
+    row.opener.as_ref().map_or_else(QVariant::default, value)
+}
+
+/// Gives the rows of a chat their Threads' first Messages.
+pub(super) async fn add_openers(
+    s: &Service,
+    rows: &mut [Row],
+) -> hyperbox_core::contract::Result<()> {
+    let ids = rows.iter().map(|r| r.thread.id).collect();
+    let accounts = s.accounts();
+    let openers = crate::chat_book::openers(s, ids).await?;
+    let mut by_thread: HashMap<ThreadId, _> = openers.into_iter().map(|o| (o.thread, o)).collect();
+    for row in rows {
+        let account = accounts.iter().find(|a| a.id == row.thread.account);
+        row.opener = by_thread.remove(&row.thread.id).map(|o| {
+            let own = account.is_some_and(|a| {
+                own_addresses(std::slice::from_ref(a))
+                    .iter()
+                    .any(|own| own.trim().eq_ignore_ascii_case(o.from.email.trim()))
+            });
+            Opener {
+                from: if own {
+                    "You".into()
+                } else {
+                    view::display_name(&o.from)
+                },
+                email: o.from.email,
+                date: o.date,
+                text: o.text,
+                own,
+            }
+        });
+    }
+    Ok(())
 }
 
 /// The rows of `threads`: the name each shows is its newest sender who is not the Account
@@ -162,6 +233,7 @@ pub(super) fn rows(s: &Service, threads: Vec<ThreadRow>) -> Vec<Row> {
                 tone,
                 group: String::new(),
                 no_reply: false,
+                opener: None,
             }
         })
         .collect()

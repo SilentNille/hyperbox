@@ -1,28 +1,20 @@
 //! The Threads that chats show (docs/adr/0031).
 
 use hyperbox_core::chats::ChatThread;
-use hyperbox_core::contract::query::{Clause, FolderRef, Term};
+use hyperbox_core::contract::query::Term;
 
 use super::*;
-use crate::chat_thread_in;
-
-fn clean(role: FolderRole) -> Clause {
-    Clause {
-        negated: true,
-        term: Term::In(FolderRef::Role(role)),
-    }
-}
+use crate::{chat_thread_in, opener_in};
 
 /// The Threads as the demo reads them: with the `Store` contract only.
-fn by_contract(store: &SqliteStore) -> Vec<ChatThread> {
-    let query = Query {
-        clauses: vec![clean(FolderRole::Trash), clean(FolderRole::Spam)],
-    };
+fn by_contract(store: &SqliteStore, account: AccountId, hidden: &[FolderId]) -> Vec<ChatThread> {
+    let query = Query::default().and(Term::Account(account));
     let rows = store.threads(&query, ALL).unwrap();
     rows.iter()
         .filter_map(|row| {
             let messages = store.thread(row.id).unwrap();
-            chat_thread_in(row, messages.iter().map(|(meta, _)| meta))
+            let messages: Vec<_> = messages.iter().map(|(meta, _)| meta).collect();
+            chat_thread_in(row, &messages, hidden)
         })
         .collect()
 }
@@ -52,6 +44,18 @@ fn a_thread_has_the_people_of_its_first_message_and_the_state_of_its_newest() {
         to: vec![person("Sam Lee", "sam@example.org")],
         date: 2_000,
         ..reply(f.account, "b", "a")
+    });
+    // A draft dated before the first mail does not choose the people.
+    f.add(&MessageMeta {
+        from: person("Me", "me1@example.com"),
+        to: vec![person("Nour", "nour@example.net")],
+        flags: Flags {
+            draft: true,
+            seen: true,
+            ..Flags::default()
+        },
+        date: 500,
+        ..reply(f.account, "draft", "a")
     });
     let threads = f.store.chat_threads(f.account).unwrap();
     assert_eq!(threads.len(), 1);
@@ -92,6 +96,13 @@ fn trash_spam_and_drafts_are_in_no_chat() {
         flags: draft,
         ..message(f.account, "draft")
     });
+    // A draft of an answer does not bring a deleted mail back.
+    f.add(&in_folder(f.account, "gone", trash));
+    f.add(&MessageMeta {
+        flags: draft,
+        date: 2_000,
+        ..reply(f.account, "unsent", "gone")
+    });
     // The first mail was deleted, a reply was not: the thread stays, with its people.
     f.add(&in_folder(f.account, "first", trash));
     f.add(&MessageMeta {
@@ -112,7 +123,8 @@ fn trash_spam_and_drafts_are_in_no_chat() {
         ]
     );
     assert_eq!(threads[2].from.email, "sam@example.org");
-    assert_eq!(threads, sorted(by_contract(&f.store)), "the demo's way");
+    let demo = by_contract(&f.store, f.account, &[trash, spam]);
+    assert_eq!(threads, sorted(demo), "the demo's way");
 }
 
 #[test]
@@ -127,4 +139,30 @@ fn a_read_has_the_threads_of_one_account() {
     };
     assert_eq!(ids(f.account), [f.account]);
     assert_eq!(ids(second), [second]);
+}
+
+#[test]
+fn the_opener_is_the_first_message_that_is_no_draft() {
+    let mut f = fixture();
+    f.add(&MessageMeta {
+        flags: Flags {
+            draft: true,
+            ..Flags::default()
+        },
+        date: 500,
+        ..reply(f.account, "draft", "a")
+    });
+    f.add(&in_folder(f.account, "a", f.inbox));
+    f.add(&MessageMeta {
+        date: 2_000,
+        ..reply(f.account, "b", "a")
+    });
+    let thread = f.thread_of("a");
+    let openers = f.store.openers(&[thread]).unwrap();
+    assert_eq!(openers.len(), 1);
+    assert_eq!(openers[0].text, "snippet a");
+    assert_eq!((openers[0].thread, openers[0].date), (thread, 1_000));
+    let messages = f.store.thread(thread).unwrap();
+    let demo = opener_in(thread, messages.iter().map(|(meta, _)| meta));
+    assert_eq!(demo.as_ref(), openers.first());
 }

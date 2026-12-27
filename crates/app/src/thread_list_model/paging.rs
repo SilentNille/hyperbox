@@ -479,6 +479,7 @@ impl qobject::ThreadListModel {
         };
         let before = Some((last.thread.date, last.thread.id));
         let view = self.view.clone();
+        let in_chat = view.chat().is_some();
         let generation = self.generation;
         self.as_mut().rust_mut().fetching = true;
         self.as_mut().update_list_end();
@@ -490,9 +491,15 @@ impl qobject::ThreadListModel {
                 limit: PAGE,
             };
             let read = s
-                .list_read(move |store| store.threads(&view.query(store)?, page))
+                .list_read(move |store| view.threads(store, &view.query(store)?, page))
                 .await;
-            let page = read.map(|threads| rows(s, threads));
+            let mut page = read.map(|threads| rows(s, threads));
+            if in_chat
+                && let Ok(rows) = &mut page
+                && let Err(e) = super::rows::add_openers(s, rows).await
+            {
+                log::warn!("the first messages of a chat did not load: {e}");
+            }
             let _ = qt.queue(move |mut model| {
                 if model.generation != generation || model.server.local.is_some() {
                     return;
