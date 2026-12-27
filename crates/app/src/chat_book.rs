@@ -39,6 +39,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "chatOf"]
         fn chat_of(self: &ChatBook, thread: f64) -> QString;
+
+        /// The ids of the chat's unread Threads, as a JSON list.
+        #[qinvokable]
+        #[cxx_name = "unreadIn"]
+        fn unread_in(self: &ChatBook, key: &QString) -> QString;
     }
 
     impl cxx_qt::Initialize for ChatBook {}
@@ -351,6 +356,15 @@ impl qobject::ChatBook {
     fn chat_of(&self, thread: f64) -> QString {
         let key = book().chat_of(ThreadId(thread as i64)).unwrap_or_default();
         QString::from(key.as_str())
+    }
+
+    fn unread_in(&self, key: &QString) -> QString {
+        let ids: Vec<i64> = book()
+            .unread(&key.to_string())
+            .iter()
+            .map(|t| t.0)
+            .collect();
+        QString::from(json!(ids).to_string().as_str())
     }
 }
 

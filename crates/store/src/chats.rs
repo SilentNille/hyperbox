@@ -12,17 +12,20 @@ use crate::codec::{Json, json};
 use crate::{Db, SqliteStore};
 
 /// A Thread is in a chat when one of its Messages is no draft and in neither Trash nor Spam. Its
-/// people come from its first Message that is no draft, also when that one was deleted: the
-/// Thread stays in its chat.
-const THREADS: &str = "SELECT t.id, t.account, t.date, t.unread, t.automated, t.snippet, t.senders,
+/// newest such Message gives the line and the time: an unsent answer or a deleted mail is not the
+/// last word of a chat. Its people come from its first Message that is no draft, also when that
+/// one was deleted: the Thread stays in its chat.
+const THREADS: &str = "SELECT t.id, t.account, n.date, t.unread, t.automated, n.snippet, n.sender,
         m.sender, m.to_list, m.cc_list
     FROM threads t JOIN messages m ON m.id = (
         SELECT f.id FROM messages f WHERE f.thread = t.id AND f.draft = 0
         ORDER BY f.date, f.id LIMIT 1)
-    WHERE t.account = ? AND EXISTS (
-        SELECT 1 FROM messages k WHERE k.thread = t.id AND k.draft = 0 AND NOT EXISTS (
+    JOIN messages n ON n.id = (
+        SELECT k.id FROM messages k WHERE k.thread = t.id AND k.draft = 0 AND NOT EXISTS (
             SELECT 1 FROM message_folders mf JOIN folders d ON d.id = mf.folder
-            WHERE mf.message = k.id AND d.role IN ('trash', 'spam')))";
+            WHERE mf.message = k.id AND d.role IN ('trash', 'spam'))
+        ORDER BY k.date DESC, k.id DESC LIMIT 1)
+    WHERE t.account = ?";
 
 impl SqliteStore {
     /// The Account's Threads that are in a chat.
@@ -63,7 +66,6 @@ fn chat_thread(r: &Row) -> rusqlite::Result<ChatThread> {
     let from: Address = r.get::<_, Json<_>>(7)?.0;
     let mut recipients: Vec<Address> = r.get::<_, Json<_>>(8)?.0;
     recipients.extend(r.get::<_, Json<Vec<Address>>>(9)?.0);
-    let senders: Vec<Address> = r.get::<_, Json<_>>(6)?.0;
     Ok(ChatThread {
         id: ThreadId(r.get(0)?),
         account: AccountId(r.get(1)?),
@@ -71,7 +73,7 @@ fn chat_thread(r: &Row) -> rusqlite::Result<ChatThread> {
         unread: r.get(3)?,
         automated: r.get(4)?,
         snippet: r.get(5)?,
-        last_from: senders.into_iter().next().unwrap_or_else(|| from.clone()),
+        last_from: r.get::<_, Json<_>>(6)?.0,
         from,
         recipients,
     })
@@ -86,18 +88,20 @@ pub fn chat_thread_in(
     hidden: &[FolderId],
 ) -> Option<ChatThread> {
     let shown = |m: &&MessageMeta| !m.flags.draft && !m.folders.iter().any(|f| hidden.contains(f));
-    if !messages.iter().copied().any(|m| shown(&m)) {
-        return None;
-    }
+    let newest = messages
+        .iter()
+        .copied()
+        .filter(shown)
+        .max_by_key(|m| (m.date, m.id))?;
     let first = first_of(messages.iter().copied())?;
     Some(ChatThread {
         id: row.id,
         account: row.account,
-        date: row.date,
+        date: newest.date,
         unread: row.unread,
         automated: row.automated,
-        snippet: row.snippet.clone(),
-        last_from: row.senders.first().unwrap_or(&first.from).clone(),
+        snippet: newest.snippet.clone(),
+        last_from: newest.from.clone(),
         from: first.from.clone(),
         recipients: first.to.iter().chain(&first.cc).cloned().collect(),
     })

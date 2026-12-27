@@ -8,7 +8,7 @@ import "../../../ui/tests/support/reveal.js" as Scroll
 
 // Run by crates/app/tests/qml.rs. Settings › Appearance › Mail view on the real window in the demo:
 // Classic is the default; a click on Chat and on Classic reaches the open mail at once and the
-// settings file; the mail still opens a thread in Chat; and a window made again starts with the
+// settings file; a chat still opens a thread in Chat; and a window made again starts with the
 // choice.
 Item {
     id: test
@@ -76,20 +76,22 @@ Item {
             { what: "Chat again", until: () => test.shell.chatMode && look.value("mailView", "") === "chat",
               then: () => test.window.closeSettings() },
             { what: "the mail is back", until: () => test.shell.visible && !test.settings.visible,
+              then: () => test.shell.openChat(test.shell.chatList.sections.people.chats[0].key) },
+            { what: "a chat", until: () => test.shell.threads.threadCount > 0 && test.shell.listPane.listView.itemAtIndex(0) !== null,
               then: () => {
-                  const row = test.shell.listPane.listView.itemAtIndex(3)
+                  const row = test.shell.listPane.listView.itemAtIndex(0)
                   input.mouseClick(row, row.width / 2, row.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
               } },
-            { what: "a thread opens in Chat", until: () => test.shell.thread !== null && test.shell.chosenThread === test.shell.threads.threadId(3),
+            { what: "a thread opens in Chat", until: () => test.shell.thread !== null && test.shell.chosenThread === test.shell.threads.threadId(0),
               then: () => {
                   test.window.close()
                   test.window.destroy()
               } },
             { what: "the window is gone", until: () => !test.window,
               then: () => test.window = appWindow.createObject(test) },
-            { what: "a new window starts in Chat", until: () => test.shell?.threads.threadCount > 4,
+            { what: "a new window starts in Chat, with the last chat", until: () => test.shell?.threads.threadCount > 0 && test.shell.chat !== null,
               then: () => {
-                  check(test.shell.chatMode, "the choice is kept")
+                  check(test.shell.chatMode && !test.shell.paneOpen && test.shell.chatKey === test.shell.chatList.sections.people.chats[0].key, "the choice is kept")
                   // Back to the default, for the next test in the same settings folder.
                   look.setValue("mailView", undefined)
               } }

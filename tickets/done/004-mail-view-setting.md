@@ -14,7 +14,7 @@ Settings › Appearance has Mail view: Classic (default) or Chat.
 - [x] Include the setting in export, import and the agent settings, as `readingPane` is.
 
 ## Done when
-- [ ] The choice survives a restart and changes the window without one.
+- [x] The choice survives a restart and changes the window without one.
 - [x] A QML test changes the setting both ways.
 - [x] With Classic, captures equal the baseline.
 
@@ -28,3 +28,4 @@ Settings › Appearance has Mail view: Classic (default) or Chat.
 - Rust, `hyperbox` and `hyperbox-mcp`: 720 run, 719 passed, 1 failed (`a_huge_file_stops_the_session`, T-019). `qml_tests` was left out.
 - QML, full run: 370 tests, 365 passed, 5 failed. Three are the quarantined ones. `tst_Updates` failed once under load and passed 6 of 6 alone. `tst_ReaderWindow` is flaky on `main` too (3 of 12 failed there, 1 of 12 on this branch): T-024.
 - The T-004 part is out of `patch_shell.py`; the rest still applies in a dry run on a copy (not compiled).
+- T-005 closed the first box: `tst_ChatList` changes Mail view in Settings and sees the open window change, both ways.

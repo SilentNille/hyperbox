@@ -128,6 +128,50 @@ fn trash_spam_and_drafts_are_in_no_chat() {
 }
 
 #[test]
+fn an_unsent_answer_and_a_deleted_mail_are_not_the_last_word() {
+    let mut f = fixture();
+    let folders = f
+        .store
+        .set_folders(
+            f.account,
+            &[
+                folder("INBOX", "Inbox", Some(FolderRole::Inbox)),
+                folder("Trash", "Trash", Some(FolderRole::Trash)),
+            ],
+        )
+        .unwrap();
+    f.add(&in_folder(f.account, "a", folders[0].id));
+    f.add(&MessageMeta {
+        from: person("Nour", "nour@example.net"),
+        folders: vec![folders[0].id],
+        date: 2_000,
+        ..reply(f.account, "b", "a")
+    });
+    f.add(&MessageMeta {
+        folders: vec![folders[1].id],
+        date: 3_000,
+        ..reply(f.account, "deleted", "a")
+    });
+    f.add(&MessageMeta {
+        from: person("Me", "me1@example.com"),
+        flags: Flags {
+            draft: true,
+            seen: true,
+            ..Flags::default()
+        },
+        date: 4_000,
+        ..reply(f.account, "unsent", "a")
+    });
+    let threads = f.store.chat_threads(f.account).unwrap();
+    assert_eq!(threads.len(), 1);
+    let t = &threads[0];
+    assert_eq!((t.date, t.snippet.as_str()), (2_000, "snippet b"));
+    assert_eq!(t.last_from.email, "nour@example.net");
+    let demo = by_contract(&f.store, f.account, &[folders[1].id]);
+    assert_eq!(threads, demo, "the demo's way");
+}
+
+#[test]
 fn a_read_has_the_threads_of_one_account() {
     let mut f = fixture();
     let second = f.store.add_account(&imap_account(2)).unwrap();

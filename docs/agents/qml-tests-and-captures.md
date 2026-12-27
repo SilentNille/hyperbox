@@ -20,6 +20,7 @@
 - A still capture shows the GUI thread's values: an `OpacityAnimator` runs on the render thread. Check an animator's look once with a static value, and its motion in the running app (25+ fps recordings, never still strips).
 - The offscreen window's animation clock runs ahead of the wall clock: a still "at 1750 ms" can show a later frame.
 - `hyperbox-capture` keeps its home in `$TMPDIR/hyperbox-capture-home`, shared by every capture. A driver that makes data runs with its own `TMPDIR`.
+- On macOS a capture that sends keys or shows the keyboard focus runs alone: captures that run together take the active window from each other, and a key gets lost.
 - `hb.py capture` starts the capture tool in its own session: a `timeout` around `hb.py` ends only `hb.py`. After a capture you stopped, find `target/debug/hyperbox-capture` with `pgrep -x` and end it by its PID. A driver that runs longer than 15 s sets its own `timeout` (ms).
 - A driver that saves its own picture keeps `busy: true` and ends with `Qt.exit(0)` after its save (on macOS, Main refuses `Qt.quit()` and the process waits for the host's 15 s cap).
 - A test or capture that ends with `Qt.quit()` lets its compose windows go first (`releaseWindow`).
