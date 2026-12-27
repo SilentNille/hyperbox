@@ -11,7 +11,7 @@ No control in the running app loses its values because Qt collected them (QTBUG-
 ## What was seen
 Found in T-018 on this Mac. It is a fault of the running app, not of the tests. With Qt's default (a collection runs in slices of a few ms):
 - `tst_Settings`: Settings › Appearance has no value for Style and Layout (10 of 12 runs).
-- `tst_UsageDataSettings`: "What Hyperbox sends" does not open its list (9 of 13 runs).
+- `tst_UsageDataSettings`: "What Hyperbox sends" does not open its list (7 of 9 runs).
 - `tst_AiBackendSettings`: Advanced does not open (`Property 'updateReveal' of object Disclosure is not a function`), now and then, on `main` too.
 - `tst_AiSettingsFlow`: the agent page has no words (`Property 'lastUse' of object AgentWords is not a function`), in 1 of 3 full runs.
 - `NavStack`: the swipe back in Settings did nothing in a narrow window (every run). Fixed in T-018: its state is on an `Item` now.
