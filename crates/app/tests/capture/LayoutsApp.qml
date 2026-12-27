@@ -28,6 +28,7 @@ Item {
         look.setValue("mode", parts[2])
         look.setValue("theme", "hyperbox")
         look.setValue("layout", parts[3])
+        look.setValue("mailView", "classic")
         look.setValue("readingPane", parts[4].endsWith("bottom") ? "bottom" : "right")
         look.sync()
         mainLoader.active = true

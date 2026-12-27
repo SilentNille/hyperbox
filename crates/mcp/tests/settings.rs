@@ -150,6 +150,7 @@ async fn settings_change_in_their_stored_form_and_undo() {
             agent,
             "change_settings",
             args(json!({"changes": {
+                "mail_view": "chat",
                 "density": "comfortable",
                 "default_reply": "reply_all",
                 "load_remote_images": true,
@@ -161,6 +162,7 @@ async fn settings_change_in_their_stored_form_and_undo() {
         )
         .await
         .unwrap();
+    assert_eq!(hub.host.setting("appearance/mailView"), "chat");
     assert_eq!(hub.host.setting("appearance/density"), "comfortable");
     assert_eq!(hub.host.setting("compose/defaultReply"), "replyAll");
     assert_eq!(hub.host.setting("privacy/blockRemoteImages"), false);
@@ -189,7 +191,7 @@ async fn settings_change_in_their_stored_form_and_undo() {
 
     let lines = hub.agents.activity(agent, 10).unwrap();
     assert!(
-        lines[0].text.starts_with("Changed 7 settings"),
+        lines[0].text.starts_with("Changed 8 settings"),
         "{}",
         lines[0].text
     );

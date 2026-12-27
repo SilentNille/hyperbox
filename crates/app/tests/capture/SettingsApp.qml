@@ -17,7 +17,7 @@ import "../qml"
 // booking+loading, booking+unreachable, booking+paused, booking+calError, general+usage (the
 // usage data group in view, on), general+usageoff (turned off, with its toast), general+usagelist
 // (its list open), general+faces and general+faces_<style> (the sender photos, with a style chosen), appearance+font (the font picker open), appearance+larger and appearance+smaller
-// (the text size), appearance+missing (a saved font that is not installed), appearance+system (the desktop's font), general+place_menuBar and general+place_dock_open (where Hyperbox shows, macOS: a choice, with its list open); run general+usage with HYPERBOX_NO_ANALYTICS=1 for the blocked state. Page "switch" records the change from the first section to
+// (the text size), appearance+missing (a saved font that is not installed), appearance+system (the desktop's font), appearance+chat (Mail view: Chat), general+place_menuBar and general+place_dock_open (where Hyperbox shows, macOS: a choice, with its list open); run general+usage with HYPERBOX_NO_ANALYTICS=1 for the blocked state. Page "switch" records the change from the first section to
 // the second as frames in <dir>/<name>/fNNN-<ms>.png. The motion runs 8 times slower (the
 // offscreen clock runs ahead of the wall clock); <ms> is the time at normal speed.
 // Before it saves, the capture prints what LayoutAudit finds wrong in the layout ("layout: …" lines).
@@ -39,6 +39,7 @@ Item {
         look.setValue("mode", test.theme)
         look.setValue("theme", "hyperbox")
         look.setValue("layout", test.layout)
+        look.setValue("mailView", test.state === "chat" ? "chat" : "classic")
         look.setValue("motion", "full")
         look.setValue("textSize", ["larger", "smaller"].includes(test.state) ? test.state : "default")
         look.setValue("font", ({ missing: "Fira Sans Missing", system: "system" })[test.state] ?? "")

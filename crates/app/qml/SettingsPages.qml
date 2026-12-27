@@ -897,6 +897,26 @@ Item {
                 }
             }
         }
+        SettingGroup {
+            title: qsTr("Mail view")
+            SettingCard {
+                SettingRow {
+                    title: qsTr("Show mail as")
+                    description: qsTr("Classic lists threads in folders. Chat has one entry for each contact, with the replies as threads.")
+                    Segmented {
+                        objectName: "mailViewControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Mail view")
+                        options: [
+                            { value: "classic", label: qsTr("Classic") },
+                            { value: "chat", label: qsTr("Chat") }
+                        ]
+                        value: root.appearance.mailView === "chat" ? "chat" : "classic"
+                        onActivated: v => root.appearance.mailView = v
+                    }
+                }
+            }
+        }
         // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).
         SettingGroup {
             title: qsTr("Layout")

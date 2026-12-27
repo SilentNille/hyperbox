@@ -79,6 +79,15 @@ pub const KEYS: &[Key] = &[
         about: "Style: islands sets the panes apart; inverted puts them on a lighter ground.",
     },
     Key {
+        name: "mail_view",
+        needs: Action::Appearance,
+        category: "appearance",
+        stored: "mailView",
+        kind: Kind::Choice(&[("classic", "classic"), ("chat", "chat")]),
+        default: r#""classic""#,
+        about: "Classic lists threads in folders; chat has one entry for each contact.",
+    },
+    Key {
         name: "reading_pane",
         needs: Action::Appearance,
         category: "appearance",
