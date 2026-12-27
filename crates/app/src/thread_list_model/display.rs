@@ -486,6 +486,7 @@ mod tests {
             tone: 1,
             group: String::new(),
             no_reply: false,
+            opener: None,
         }
     }
 

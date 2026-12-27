@@ -1,6 +1,7 @@
 //! Hyperbox mail core. This crate has no Qt dependency: the app crate bridges it to QML.
 
 pub mod archive;
+pub mod chats;
 pub mod contract;
 pub mod debug_fetch;
 pub mod demo;

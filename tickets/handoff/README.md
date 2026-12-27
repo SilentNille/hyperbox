@@ -3,9 +3,8 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001, T-002, T-017, T-018.
-- T-003: code on `ticket/003-group-mail-into-chats` (branched from the T-017 branch before it was finished: merge `main` into it), commit "WIP". Core and store parts are tested, the app part never compiled.
-- T-004 to T-007: `ChatList.qml` and `ChatPane.qml` are drafts in the same WIP commit, never run. Their wiring is `patch_shell.py`, never run in the app.
+- Done, merged, pushed: T-001, T-002, T-003, T-017, T-018.
+- T-004 to T-007: `ChatList.qml` and `ChatPane.qml` are drafts, compiled into the app but never shown. Their wiring is `patch_shell.py`, never run in the app.
 - T-008 to T-016: not started.
 
 ## Running things on this Mac
@@ -19,18 +18,15 @@ What the first session knew and had not merged. Read only the part for your tick
 - Known flake under load: `hyperbox-store` `a_week_query_over_10_000_items_takes_under_5_ms` (passed 3 of 3 alone).
 - `cargo-nextest`, `sccache`, `icu4c` and Qt 6.12.0 are installed.
 
-## The two patch scripts
-Run from the repo root. They change files by exact text and stop if a text is not there exactly once. A dry run on a copy of the WIP tree (model first, then shell) applied both. **Neither result has been compiled.**
-- `patch_model.py` (T-003, T-006): registers `chat_book.rs` and the two QML files, adds `Opener` and `SqliteStore::openers`, gives `ThreadListModel` a chat view (`setChat`, roles `openerFrom/Email/Date/Text/Own` at the end), and keeps an archived thread in its chat (`act_in_place`).
-- `patch_shell.py` (T-004 to T-007): the `mailView` setting (Main, SettingsPages, migrate, mcp) and all of the AppShell wiring; also fixes in ChatList, ChatPane and `chat_book.rs` (`unreadIn`). It calls `Book::unread(key) -> Vec<ThreadId>` (the chat's unread threads), which **still has to be written** in `crates/core/src/chats.rs`.
-- The scripts hold several tickets at once. Split the result into the ticket commits, or take T-003 with the whole of `patch_model.py` and T-004 to T-007 on one build, and say so in the Logs.
+## The patch script
+`patch_shell.py` (T-004 to T-007) runs from the repo root, changes files by exact text and stops if a text is not there exactly once. A dry run on the tree of T-003 applied it; **the result was never compiled**.
+- It adds the `mailView` setting (Main, SettingsPages, migrate, mcp), all of the AppShell wiring, and fixes in ChatList, ChatPane and `chat_book.rs` (`unreadIn`). It calls `Book::unread(key) -> Vec<ThreadId>` (the chat's unread threads), which **still has to be written** in `crates/core/src/chats.rs`.
+- It holds several tickets at once: split the result into the ticket commits, or take T-004 to T-007 on one build, and say so in the Logs.
 
-## T-003
-- Chat key: `<account>/p/<sorted emails>` or `<account>/a/<sender>` for automated mail. Mail to oneself is a chat with no people.
-- **Bcc is left out on purpose**: a new mail to the group would show hidden recipients. ADR 0031 still says "From, To, Cc, Bcc": correct it.
-- The engine's `ThreadsChanged` names only the account, so the book reads one account again, not only changed threads. Correct the ADR ("reads only changed threads again") and the ticket. Add: the timeline is ordered by a thread's newest activity.
-- The demo's store is in memory (`service.store_read` gives `None`): fall back to `engine.read`.
-- Last results: core `chats` 8 passed, store `chats` 3 passed, after the per-account rewrite.
+## What T-003 made for the next tickets
+- `ChatBook` (QML): `json` with the three sections, `setView(account, filter, limit)`, `setCurrent(key)` and `currentJson`, `chatOf(thread)`, `loading`, `error`. It reads nothing before the first one is made.
+- `ThreadListModel.setChat(key)`: the list shows the chat's threads, with the roles `openerFrom/Email/Date/Text/Own` (the first message). An empty key gives the mailbox back. An archived thread stays in its chat.
+- `tst_ChatBook.qml` shows both in use.
 
 ## T-004 to T-007, decisions in the patch
 - `ChatList` takes the sidebar's place and `ChatPane` lies over `ListPane`, whose model, cursor and geometry go on working; both are in Loaders, so Classic makes neither and starts no reads.
@@ -42,7 +38,7 @@ Run from the repo root. They change files by exact text and stop if a text is no
 
 ## Later tickets
 - T-008: `Composer` has `newDraftId`, `saveDraft`, `send(key, json)`, `sent`/`refused`, `sendProblems`; `ComposeFlow` has `newMessageTo(address)` and `submit`. The highest risk is mail to the wrong people: test the exact From, To, Cc and subject.
-- T-009: ids of threads being sent are filtered by the book in `patch_model.py`, so a new one shows only after the book reads it.
+- T-009: ids of threads being sent are filtered by the book (`sending_ids`), so a new one shows only after the book reads it.
 - T-010: a search found no code that sends or asks for read receipts. Incoming `multipart/report` mail is marked automated in `crates/mime/src/automated.rs`; the store keeps no content type, so knowing a read receipt needs the attachment list or the parser.
 - T-016: a release build is now the profile `Chat` (own app ID and data, no usage analytics). Velopack's download folder is named after the pack ID `Hyperbox`: a package of this fork needs its own ID. The fork's CI `gate` job wants the original's own runner. Google and Microsoft sign-in need own OAuth client keys, else an app password.
 - Issues are turned off on the fork on GitHub, so "Report a problem" opens a page that does not exist until the owner turns them on.
