@@ -31,3 +31,4 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 22 | T-022 | Crash in software drawing | P2 | Low | S | T-018 | Only where the graphics do not start. |
 | 23 | T-023 | Settings choices follow a change from elsewhere | P2 | Low | S | T-004 | Found while T-004 was tested. |
 | 24 | T-024 | Two flaky QML tests | P2 | Low | S | T-018 | Found while T-004 was checked. |
+| 25 | T-025 | Flaky warning in tst_ChatList | P2 | Low | S | T-005 | Found while T-006 was checked. |
