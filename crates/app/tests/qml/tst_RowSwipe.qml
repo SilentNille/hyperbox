@@ -91,10 +91,11 @@ Item {
                   const o = test.list.mapToItem(null, test.list.width / 2, test.list.height / 2)
                   WheelInput.movePointer(o.x, o.y)
                   WheelInput.sendAt(o.x, o.y, 0, 0, 0, 0, Qt.ScrollBegin, true, 0, test.clock)
+                  const from = test.list.contentY
                   WheelInput.sendAt(o.x, o.y, 0, -4, 0, -48, Qt.ScrollUpdate, true, 0, test.clock + 10)
                   WheelInput.sendAt(o.x, o.y, 0, 0, 0, 0, Qt.ScrollEnd, true, 0, test.clock + 10)
                   test.clock += 1000
-                  check(test.swipe.row === null && test.list.contentY > 0, "a vertical scroll closes the actions and scrolls the list")
+                  check(test.swipe.row === null && test.list.contentY > from, "a vertical scroll closes the actions and scrolls the list")
                   test.list.contentY = test.list.originY - test.list.topMargin
                   // A long swipe: past gesture.commit of the row width.
                   const steps = Math.ceil(Theme.gesture.commit * test.list.width / 25) + 1

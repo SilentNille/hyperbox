@@ -71,7 +71,8 @@ Item {
               then: () => check(same(animated.background.color, Theme.primary), "its fill is on") },
             { what: "the locked box's tooltip gives the reason", layout: false,
               until: () => locked.data.some(c => c.item && c.item.visible && c.item.text === locked.reason),
-              then: () => events.mouseMove(test, 380, 180, -1, Qt.NoButton, Qt.NoModifier) },
+              // The keyboard focus shows the tooltip too.
+              then: () => { locked.focus = false; events.mouseMove(test, 380, 180, -1, Qt.NoButton, Qt.NoModifier) } },
             { what: "the tooltip closes", until: () => !locked.tooltipWanted, then: () => {} },
             { what: "the box with a delay is checked too", until: () => marks(later)[0].opacity === 1, then: () => {} },
         ]

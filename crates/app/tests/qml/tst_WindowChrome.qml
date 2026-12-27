@@ -44,6 +44,8 @@ Item {
         id: driver
         windows: [main]
         steps: [
+            // macOS puts the content under its title bar, with room for its window buttons.
+            { what: "the desktop draws the title bar", until: () => chrome !== null, then: () => chrome.active = false },
             { what: "the inbox opens its newest thread",
               until: () => (shell = shell ?? find(main.contentItem, c => c.listPane !== undefined && c.compose !== undefined)) !== null
                   && main.visible && shell.thread !== null,

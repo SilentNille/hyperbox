@@ -1,7 +1,7 @@
 //! macOS: Qt's Cocoa theme (native dialogs and menus), the Dock badge and the menu bar item in
 //! place of a tray, the background priority class, the system's memory pressure.
 
-use super::Platform;
+use super::{CaptureStage, Captured, Platform};
 use crate::tray::TrayBackend;
 
 pub mod dock;
@@ -32,6 +32,28 @@ pub unsafe extern "C" fn hyperbox_app_open_link(link: *const std::ffi::c_char) {
 impl Platform for MacOS {
     fn qt_platform_theme(&self) -> Option<&'static str> {
         None
+    }
+
+    /// A QML test runs offscreen, drawn by the processor (the offscreen platform has no GPU here):
+    /// real windows share the desktop's one keyboard focus, and the person's Keyboard navigation
+    /// setting decides what Tab reaches. A test in a real window draws one pixel per point, as on
+    /// every machine; a picture shows what the GPU draws at the screen's own scale.
+    fn capture_stage(&self, of: Captured) -> CaptureStage {
+        let window = CaptureStage {
+            qt_platform: "cocoa",
+            ..CaptureStage::OFFSCREEN
+        };
+        match of {
+            Captured::Picture => window,
+            Captured::Test => CaptureStage {
+                backend: "software",
+                ..CaptureStage::OFFSCREEN
+            },
+            Captured::WindowTest => CaptureStage {
+                screen_scale: ffi::hyperbox_app_screen_scale(),
+                ..window
+            },
+        }
     }
 
     /// The menu bar item (`menubar`), with the new-mail count on the Dock icon (`dock`); a

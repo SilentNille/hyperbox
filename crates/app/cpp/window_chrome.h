@@ -19,6 +19,8 @@ void hyperbox_app_window_chrome_menu(double x, double y);
 // macOS: what a double click on the title bar does, from System Settings › Desktop & Dock:
 // 0 nothing, 1 zoom, 2 minimize.
 int hyperbox_app_title_bar_double_click();
+// macOS: the device pixels per point of the screen with the menu bar (2 on a Retina screen).
+double hyperbox_app_screen_scale();
 
 // Windows: where the QML maximize button is, in the window's logical pixels; an empty rect while
 // none shows.

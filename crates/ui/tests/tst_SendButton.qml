@@ -119,7 +119,8 @@ Item {
                   check(picker.day.getDate() === 12 && picker.minutes === 480, "the picker starts on tomorrow at 08:00")
                   picker.schedule()
               } },
-            { what: "Schedule sends the picked time", until: () => !reply.sendButton.pickerOpen,
+            // The menu fades out while the picker is open, and takes the keys until it is gone.
+            { what: "Schedule sends the picked time", until: () => !reply.sendButton.pickerOpen && !reply.sendButton.menuOpen,
               then: () => {
                   check(test.log[1] === "later 12 08:00", "the picked time; got " + test.log)
                   reply.editor.forceActiveFocus()

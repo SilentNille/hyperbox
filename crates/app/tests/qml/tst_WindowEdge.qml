@@ -1,3 +1,4 @@
+// mac-window: the GPU cuts the round corners
 import QtQuick
 import QtTest
 import Hyperbox

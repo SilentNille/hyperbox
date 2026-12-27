@@ -29,7 +29,7 @@ Item {
             check(c.focusPolicy & Qt.TabFocus, c.text + " takes Tab focus")
             check(c.Accessible.role === Accessible.Button, c.text + " has the button role")
             check(c.Accessible.name === c.text, c.text + " has its text as accessible name")
-            check(c.Accessible.description === c.kbd, c.text + " describes its shortcut")
+            check(c.Accessible.description === KeyLabel.text(c.kbd), c.text + " describes its shortcut")
             check(ringOf(c) !== null && !ringOf(c).visible, c.text + " shows no focus ring at rest")
         }
         send.forceActiveFocus(Qt.TabFocusReason)

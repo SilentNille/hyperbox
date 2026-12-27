@@ -22,12 +22,14 @@ const TEST_LIMIT: Duration = Duration::from_secs(90);
 /// Lines the test environment causes, not the test: the offscreen platform cannot raise a window
 /// (AddAccount asks when Google answers), nor pass on size hints (Main's minimum width changes
 /// when the shell loads, after the window shows: the store opens on the worker).
-const ENVIRONMENT: [&str; 3] = [
+const ENVIRONMENT: [&str; 4] = [
     // Qt still built an item in the background (an asynchronous Loader) when the test ended and
     // its window went. A slow machine builds longer; the app drops the item in the same way.
     "Object or context destroyed during incubation",
     "This plugin does not support raise()",
     "This plugin does not support propagateSizeHints()",
+    // macOS itself prints this when a text field of a process outside an app bundle asks for the input menu.
+    "TSMSendMessageToUIServer: CFMessagePortSendRequest FAILED(-1) to send to port com.apple.tsm.uiserver",
 ];
 
 /// Tests at once: they mostly wait on timers and animations, not the CPU, and one at a time the

@@ -112,7 +112,8 @@ Item {
                   check(flow.calendarSteps.steps[2].detail.startsWith("The calendar needs the Google sign-in."), "the calendar waits for the review")
                   importLoader.active = true
               } },
-            { what: "the import's chooser", until: () => importFlow && importFlow.settled && importFlow.step === "welcome",
+            // The scan of this computer ends first: its answer would replace the test's apps.
+            { what: "the import's chooser", until: () => importFlow && importFlow.settled && importFlow.step === "welcome" && importFlow.mailApps !== null,
               then: () => {
                   importFlow.mailApps = [{ app: "thunderbird", name: "Thunderbird", profile_name: "", accounts: [test.google("w@example.net"), test.google("x@example.net")] }]
               } },

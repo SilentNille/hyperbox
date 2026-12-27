@@ -232,7 +232,7 @@ Item {
         check(cancel.forceState === "focus", "a destructive dialog shows the focus on Cancel")
         key(Qt.Key_Tab)
         const confirm = focused()
-        check(confirm.text === "Delete forever" && confirm.variant === "danger" && confirm.Accessible.description === "Ctrl Enter", "Tab moves to the destructive confirm, which names Ctrl Enter")
+        check(confirm.text === "Delete forever" && confirm.variant === "danger" && confirm.Accessible.description === KeyLabel.text("Ctrl Enter"), "Tab moves to the destructive confirm, which names Ctrl Enter")
         check(cancel.forceState === "", "Cancel shows no focus once it has none")
         key(Qt.Key_Return)
         check(dialog.visible && log.length === 0, "a plain Enter never confirms a destructive dialog, got " + log)
@@ -265,7 +265,7 @@ Item {
         log = []
         dialog.open()
         check(focused().text === "Cancel" && focused().forceState === "" && !focused().visualFocus, "a non-destructive dialog starts on Cancel without showing it")
-        check(find(dialog.contentItem, i => i.text === "Sign out").Accessible.description === "Enter", "a non-destructive confirm names Enter")
+        check(find(dialog.contentItem, i => i.text === "Sign out").Accessible.description === KeyLabel.text("Enter"), "a non-destructive confirm names Enter")
     }
 
     function step5() {
@@ -344,7 +344,7 @@ Item {
         check(sheet.activeFocus && sheet.contentItem.Accessible.role === Accessible.Dialog && sheet.contentItem.Accessible.name === "Keyboard shortcuts", "the sheet has the focus and is a dialog named Keyboard shortcuts")
         check(scrim(sheet) !== undefined, "the sheet has the scrim")
         key(Qt.Key_Tab)
-        check(focused().text === "Close" && focused().Accessible.description === "Esc", "Tab reaches the Close button, which names Esc")
+        check(focused().text === "Close" && focused().Accessible.description === KeyLabel.text("Esc"), "Tab reaches the Close button, which names Esc")
         key(Qt.Key_Escape)
     }
 

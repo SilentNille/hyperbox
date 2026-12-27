@@ -142,7 +142,7 @@ Item {
         for (const name in want) bar[want[name][0]].connect(() => fired.push(name))
         for (const name in want) {
             const b = find(bar, c => c.kbd !== undefined && c.text === name)
-            check(b && b.variant === "ghost" && b.size === "sm" && b.Accessible.description === want[name][1], `"${name}" is a small ghost button with key ${want[name][1]}`)
+            check(b && b.variant === "ghost" && b.size === "sm" && b.Accessible.description === KeyLabel.text(want[name][1]), `"${name}" is a small ghost button with key ${want[name][1]}`)
             if (b) b.clicked()
         }
         check(fired.join() === Object.keys(want).join(), "each action emits its signal, got " + fired.join())
