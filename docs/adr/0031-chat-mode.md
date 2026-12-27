@@ -1,0 +1,26 @@
+# 0031: Chat mode
+
+Date: 2026-12-27. Status: accepted (owner of this fork).
+
+## Context
+Some people want mail that works like a chat app: one entry per contact, and the replies to a mail as a thread, as in Discord or Element. The Classic view lists threads by subject. Chat mode must be a setting, and Classic must stay as it is.
+
+## Decision
+- **A setting, not a second app.** Settings › Appearance › Mail view is Classic (default) or Chat. Both read the same store. A change of the setting never changes mail.
+- **Three columns.** The chat list takes the sidebar's place, the timeline takes the thread list's place, and the existing thread pane shows the replies. The person can always go to the normal folders; they show as in Classic.
+- **A chat is one account and a set of people**: everyone on the thread's first message (From, To, Cc, Bcc) without the account's own addresses and aliases. Two or more people are a group chat. A thread never changes its chat when a later message adds or removes a person. The same person in two accounts has two chats.
+- **Sections**: People, Groups and Automated. A thread that is automated as a whole (CONTEXT.md, Automated Message) goes to the chat of its sender in Automated.
+- **What a chat holds**: the threads in every folder but Trash and Spam, archived ones too. Threads that hold only drafts are left out.
+- **The timeline lists threads, not messages.** Each entry is the thread's first message with a plain preview and the number of replies. Replies show only in the thread pane.
+- **Sending**: the box under the timeline starts a new thread to the chat's people, from the chat's account. A reply is written in the thread pane; in a group its main button answers everyone. Drafts, undo send and the Outbox are the existing ones.
+- **Reading**: a thread is read when it opens in the pane, as in Classic. A chat has Mark all as read.
+- **Read receipts**: Hyperbox never asks for one and never sends one. Incoming ones are not in chats.
+
+## How
+- `hyperbox-store` reads the first message and the state of each thread (`chats.rs`), outside the `Store` contract, as `contacts.rs` does. The app groups them in memory and reads only changed threads again.
+- There is **no schema change and no contract change**. A store used by this fork still opens in the original Hyperbox, and a merge from upstream cannot collide with a migration of ours.
+- `ThreadListModel` gets a view of one chat: a list of thread ids, read with the contract's `matching_thread_ids` and `thread_rows`. Paging, live updates, archive, delete and sending rows stay the same code.
+
+## Consequences
+- Grouping costs memory for each thread and one scan at the start (measured in ticket T-015).
+- Chat mode depends on the thread list and the thread pane: a change there must be checked in both views.

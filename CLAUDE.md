@@ -1,3 +1,20 @@
+# This fork
+
+This repo is a fork of `daedlock/hyperbox` that adds a chat mode (docs/adr/0031). Where this section and the rest of the file differ, this section wins. Everything else below still applies, above all **Engineering rules**, **Build and test** and **Lessons**.
+
+- **Remotes**: `origin` is this fork, `upstream` is the original. Never push, open a pull request or write an issue upstream unless the owner asks.
+- **Owner**: "the owner" below means the owner of this fork.
+- **Tickets**: tasks live in `tickets/` (read `tickets/README.md`), not in Plane. The order is in `tickets/PRIORITY.md`. Do not use Plane.
+- **One session may work through several tickets**, one after another. Each ticket is one branch.
+- **Workspace**: a single agent works in the project root on a ticket branch. Use `tools/slot.py` only when several agents work at the same time.
+- **Merge**: merge a finished ticket into `main` locally with `--no-ff` and push it to `origin`. No pull request is needed: the original's CI runs on its owner's private machines. Before the merge, run `python3 tools/hb.py gate`, or the parts of it that work on this machine, and write the result in the ticket.
+- **Design**: the artifacts, artboards and design council of the original do not apply. A new screen follows docs/adr/0031 and uses the existing `Hyperbox.Ui` components and `Theme` tokens. Do not change the themes. Look at captures in both themes before you merge.
+- **Classic mode stays as it is.** Chat mode is an addition: with Mail view set to Classic, nothing looks or works differently.
+- **Not available here**: the owner's servers (agent-env, the Mac mini, Hetzner), signing keys and release accounts named below.
+- **Build on macOS**: `docs/agents/macos.md`, "Build on a developer's Mac".
+
+---
+
 # Hyperbox: instructions for Claude and every agent
 
 Every agent reads this file at the start. `AGENTS.md` points here. A rule that matters to more than one task goes here; a lesson about one area goes in that area's file in `docs/agents/` (see **Lessons**). Write each rule once, without history notes.
