@@ -1,0 +1,387 @@
+//! `ChatBook`: the chats of the mail (docs/adr/0031) for the chat list. The app keeps one
+//! [`Book`], read off the GUI thread and again for an Account whose mail changed. Nothing is read
+//! before the first `ChatBook` is made, so Classic does not pay for it.
+//!
+//! `json`: `{ people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with at most
+//! `limit` chats, newest first (`hyperbox_core::chats::Chat`).
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, json, READ, NOTIFY)]
+        // The first read is not in yet.
+        #[qproperty(bool, loading, READ, NOTIFY)]
+        // Why the chats did not load; empty when they did.
+        #[qproperty(QString, error, READ, NOTIFY)]
+        // Chosen chat (`current`) as JSON, also while the filter hides it; empty without one.
+        #[qproperty(QString, current_json, READ, NOTIFY, cxx_name = "currentJson")]
+        type ChatBook = super::ChatBookRust;
+
+        /// What `json` shows: one Account or all (-1), the chats whose people match `filter`, and
+        /// at most `limit` of each section.
+        #[qinvokable]
+        #[cxx_name = "setView"]
+        fn set_view(self: Pin<&mut ChatBook>, account: f64, filter: &QString, limit: i32);
+
+        /// The chat that `currentJson` shows.
+        #[qinvokable]
+        #[cxx_name = "setCurrent"]
+        fn set_current(self: Pin<&mut ChatBook>, key: &QString);
+
+        /// The key of the chat that holds the thread; empty when none does.
+        #[qinvokable]
+        #[cxx_name = "chatOf"]
+        fn chat_of(self: &ChatBook, thread: f64) -> QString;
+    }
+
+    impl cxx_qt::Initialize for ChatBook {}
+    impl cxx_qt::Threading for ChatBook {}
+}
+
+use std::collections::HashSet;
+use std::pin::Pin;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+use hyperbox_core::chats::{Book, Chat, ChatThread, Section};
+use hyperbox_core::contract::Result;
+use hyperbox_core::contract::model::{AccountId, FolderRole, ThreadId};
+use hyperbox_core::contract::query::{Clause, FolderRef, Query, Term};
+use hyperbox_core::contract::store::Page;
+use hyperbox_store::chat_thread_in;
+use hyperbox_sync::Event;
+use serde_json::json;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
+
+use crate::service::{Service, service};
+
+/// The state of the reads: how many are in, and why the last one failed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Reads {
+    done: u64,
+    error: String,
+}
+
+struct Shared {
+    book: Mutex<Book>,
+    reads: watch::Sender<Reads>,
+}
+
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+/// The book. The first call starts its reads.
+fn shared() -> &'static Shared {
+    SHARED.get_or_init(|| {
+        service().spawn(keep_current(service()));
+        Shared {
+            book: Mutex::default(),
+            reads: watch::Sender::default(),
+        }
+    })
+}
+
+fn book() -> MutexGuard<'static, Book> {
+    let book = &shared().book;
+    book.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The Threads of the chat `key`, newest first.
+pub(crate) fn threads(key: &str) -> Vec<ThreadId> {
+    book().threads(key)
+}
+
+/// Reads every Account once, then each one again after its mail changed.
+async fn keep_current(s: &'static Service) {
+    let mut events = s.engine.events();
+    let mut accounts = s.watch_accounts();
+    let mut stale: Option<HashSet<AccountId>> = None; // None: every Account
+    loop {
+        let known: Vec<_> = accounts.borrow_and_update().values().cloned().collect();
+        let own = known.iter().map(|a| {
+            let aliases = a.identities.iter().map(|i| i.address.email.clone());
+            (a.id, std::iter::once(a.address.clone()).chain(aliases).collect())
+        });
+        book().set_accounts(own.collect::<Vec<_>>());
+        let mut error = String::new();
+        for a in known {
+            if stale.as_ref().is_some_and(|ids| !ids.contains(&a.id)) {
+                continue;
+            }
+            match read(s, a.id).await {
+                Ok(threads) => book().replace(a.id, threads),
+                Err(e) => {
+                    log::warn!("the chats did not load: {e}");
+                    error = e.to_string();
+                }
+            }
+        }
+        shared().reads.send_modify(|r| {
+            r.done += 1;
+            r.error = error;
+        });
+        // A sync saves several pages a second: the changes during this pause are one read.
+        tokio::time::sleep(Service::BUSY).await;
+        let mut changed = HashSet::new();
+        let mut all = false;
+        while changed.is_empty() && !all {
+            tokio::select! {
+                update = accounts.changed() => {
+                    if update.is_err() {
+                        return;
+                    }
+                    all = true;
+                }
+                event = events.recv() => match event {
+                    Ok(Event::ThreadsChanged { account }) => { changed.insert(account); }
+                    Err(RecvError::Lagged(_)) => all = true,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        }
+        tokio::time::sleep(Service::SETTLE).await;
+        loop {
+            use tokio::sync::broadcast::error::TryRecvError;
+            match events.try_recv() {
+                Ok(Event::ThreadsChanged { account }) => {
+                    changed.insert(account);
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Lagged(_)) => all = true,
+                Err(_) => break,
+            }
+        }
+        stale = (!all).then_some(changed);
+    }
+}
+
+/// The Account's Threads that are in a chat: the store file's query, or in the demo, the same
+/// from the engine's store.
+async fn read(s: &Service, account: AccountId) -> Result<Vec<ChatThread>> {
+    if let Some(read) = s.store_read(move |store| store.chat_threads(account)).await {
+        return read;
+    }
+    s.engine
+        .read(move |store| {
+            let mut query = Query::default().and(Term::Account(account));
+            query.clauses.extend(
+                [FolderRole::Trash, FolderRole::Spam].map(|role| Clause {
+                    negated: true,
+                    term: Term::In(FolderRef::Role(role)),
+                }),
+            );
+            // The demo's store is small: one page holds it.
+            let page = Page {
+                before: None,
+                limit: 10_000,
+            };
+            let mut found = Vec::new();
+            for row in store.threads(&query, page)? {
+                let messages = store.thread(row.id)?;
+                found.extend(chat_thread_in(&row, messages.iter().map(|(meta, _)| meta)));
+            }
+            Ok(found)
+        })
+        .await
+}
+
+/// A chat that `filter` (lower case) finds: a part of a name or an address.
+fn matches(chat: &Chat, filter: &str) -> bool {
+    filter.is_empty()
+        || chat.people.iter().any(|p| {
+            p.name.to_lowercase().contains(filter) || p.email.to_lowercase().contains(filter)
+        })
+}
+
+/// `json` for the chats of `account` (all without one).
+fn list(chats: &[Chat], account: Option<AccountId>, filter: &str, limit: usize) -> String {
+    let filter = filter.trim().to_lowercase();
+    let section = |section: Section| {
+        let found: Vec<&Chat> = chats
+            .iter()
+            .filter(|c| {
+                c.section == section
+                    && account.is_none_or(|a| a == c.account)
+                    && matches(c, &filter)
+            })
+            .collect();
+        json!({
+            "total": found.len(),
+            "unread": found.iter().map(|c| c.unread).sum::<u32>(),
+            "chats": &found[..limit.min(found.len())],
+        })
+    };
+    json!({
+        "people": section(Section::People),
+        "groups": section(Section::Groups),
+        "automated": section(Section::Automated),
+    })
+    .to_string()
+}
+
+#[derive(Debug, Clone, Default)]
+struct View {
+    account: Option<AccountId>,
+    filter: String,
+    limit: usize,
+    current: String,
+}
+
+pub struct ChatBookRust {
+    json: QString,
+    loading: bool,
+    error: QString,
+    current_json: QString,
+    view: watch::Sender<View>,
+}
+
+impl Default for ChatBookRust {
+    fn default() -> Self {
+        Self {
+            json: QString::from(list(&[], None, "", 0).as_str()),
+            loading: true,
+            error: QString::default(),
+            current_json: QString::default(),
+            view: watch::Sender::default(),
+        }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::ChatBook {
+    fn initialize(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        let mut view = self.view.subscribe();
+        let mut reads = shared().reads.subscribe();
+        service().spawn(async move {
+            loop {
+                let read = reads.borrow_and_update().clone();
+                let shown = view.borrow_and_update().clone();
+                // Grouping a large mailbox takes a while: never on the runtime's own threads.
+                let made = tokio::task::spawn_blocking(move || {
+                    let chats = book().chats();
+                    let current = chats.iter().find(|c| c.key == shown.current);
+                    (
+                        list(&chats, shown.account, &shown.filter, shown.limit),
+                        current.map_or_else(String::new, |c| json!(c).to_string()),
+                    )
+                });
+                let Ok((json, current)) = made.await else {
+                    return;
+                };
+                if qt
+                    .queue(move |model| model.publish(&json, &current, &read))
+                    .is_err()
+                {
+                    return;
+                }
+                tokio::select! {
+                    changed = reads.changed() => if changed.is_err() { return; },
+                    changed = view.changed() => if changed.is_err() { return; },
+                }
+            }
+        });
+    }
+}
+
+impl qobject::ChatBook {
+    fn publish(mut self: Pin<&mut Self>, json: &str, current: &str, reads: &Reads) {
+        let (json, current) = (QString::from(json), QString::from(current));
+        let error = QString::from(reads.error.as_str());
+        if self.json != json {
+            self.as_mut().rust_mut().json = json;
+            self.as_mut().json_changed();
+        }
+        if self.current_json != current {
+            self.as_mut().rust_mut().current_json = current;
+            self.as_mut().current_json_changed();
+        }
+        if self.error != error {
+            self.as_mut().rust_mut().error = error;
+            self.as_mut().error_changed();
+        }
+        let loading = reads.done == 0;
+        if self.loading != loading {
+            self.as_mut().rust_mut().loading = loading;
+            self.loading_changed();
+        }
+    }
+
+    fn set_view(self: Pin<&mut Self>, account: f64, filter: &QString, limit: i32) {
+        self.view.send_modify(|v| {
+            v.account = (account >= 0.0).then_some(AccountId(account as i64));
+            v.filter = filter.to_string();
+            v.limit = usize::try_from(limit).unwrap_or(0);
+        });
+    }
+
+    fn set_current(self: Pin<&mut Self>, key: &QString) {
+        self.view.send_modify(|v| v.current = key.to_string());
+    }
+
+    fn chat_of(&self, thread: f64) -> QString {
+        let key = book().chat_of(ThreadId(thread as i64)).unwrap_or_default();
+        QString::from(key.as_str())
+    }
+}
+
+/// Changes after each read of the book.
+pub(crate) fn changes() -> watch::Receiver<Reads> {
+    shared().reads.subscribe()
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperbox_core::chats::Person;
+
+    use super::*;
+
+    fn chat(account: i64, section: Section, name: &str, unread: u32) -> Chat {
+        let email = format!("{}@example.com", name.to_lowercase());
+        Chat {
+            key: format!("{account}/{email}"),
+            account: AccountId(account),
+            section,
+            people: vec![Person {
+                name: name.into(),
+                email,
+            }],
+            date: 1,
+            unread,
+            snippet: String::new(),
+            own: false,
+            last: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_list_has_sections_a_filter_and_a_limit() {
+        let chats = [
+            chat(1, Section::People, "Lina", 2),
+            chat(1, Section::People, "Omar", 1),
+            chat(2, Section::People, "Lina", 0),
+            chat(1, Section::Automated, "Shop", 4),
+        ];
+        let made = |account, filter, limit| -> serde_json::Value {
+            serde_json::from_str(&list(&chats, account, filter, limit)).unwrap()
+        };
+        let all = made(None, "", 2);
+        assert_eq!(all["people"]["total"], 3);
+        assert_eq!(all["people"]["unread"], 3);
+        assert_eq!(all["people"]["chats"].as_array().unwrap().len(), 2);
+        assert_eq!(all["groups"]["total"], 0);
+        assert_eq!(all["automated"]["unread"], 4);
+        let lina = made(Some(AccountId(1)), " LINA@ ", 9);
+        assert_eq!(lina["people"]["total"], 1);
+        assert_eq!(lina["people"]["chats"][0]["account"], 1);
+        assert_eq!(lina["automated"]["total"], 0);
+    }
+}

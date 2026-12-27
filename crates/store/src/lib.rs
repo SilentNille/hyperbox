@@ -7,6 +7,7 @@ pub mod calendar_conflicts;
 mod calendar_items;
 pub mod calendar_queue;
 mod calendar_series;
+mod chats;
 mod codec;
 mod contacts;
 mod files;
@@ -16,6 +17,7 @@ mod search;
 mod text;
 mod threading;
 
+pub use chats::chat_thread_in;
 pub use contacts::{Correspondent, correspondents_in};
 /// The newest schema of the mail database that this build reads and writes.
 pub use schema::VERSION as SCHEMA_VERSION;
