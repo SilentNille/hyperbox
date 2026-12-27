@@ -735,7 +735,10 @@ AppFrame {
     // The update offer is about the whole app, not the open thread: it centres in the window.
     SendToast {
         id: toast
-        parent: inverse ? T.Overlay.overlay : root.readerArea
+        // Over the messages of a chat, not over its box: a pill there would hide who the next mail
+        // goes to.
+        parent: inverse ? T.Overlay.overlay
+            : root.chatActive && root.readerArea === list ? root.chatPane?.listView.parent ?? list : root.readerArea
     }
     // The sends' motion over the window: the composer's fold into the pill and back, the
     // countdown, and the path of each send to its card or its pill.

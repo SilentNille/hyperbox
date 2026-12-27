@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use hyperbox::compose::{Kind, Request, Start};
+use hyperbox::compose::{Kind, Request, Start, sender};
 use hyperbox::composer::drafts::editor_draft;
 use hyperbox::composer::original::{Named, Taken, downloaded, for_send, original, to_send};
 use hyperbox::composer::{OutboxJson, hold};
@@ -16,9 +16,10 @@ use hyperbox::service::staged::{ServerCopy, Stage, Staged};
 use hyperbox::view::{self, MessageView};
 use hyperbox_conformance::engine::{Setup, gmail_account, run_for, setup};
 use hyperbox_conformance::mail::{Fake, gmail_folders, new};
+use hyperbox_core::chats::Book;
 use hyperbox_core::contract::Error;
 use hyperbox_core::contract::model::{
-    AccountId, Address, DraftAttachment, Flags, MessageBody, MessageId, MessageMeta, ThreadId,
+    AccountId, Address, DraftAttachment, Flags, Identity, MessageBody, MessageId, MessageMeta, ThreadId,
     ThreadRow,
 };
 use hyperbox_core::contract::query::Query;
@@ -26,9 +27,9 @@ use hyperbox_core::contract::session::Session;
 use hyperbox_core::contract::source::{Change, RemoteMessage};
 use hyperbox_core::contract::store::{Page, Store};
 use hyperbox_demo::{DemoSource, demo_accounts};
-use hyperbox_store::SqliteStore;
+use hyperbox_store::{SqliteStore, chat_thread_in};
 use hyperbox_sync::{DEFAULT_POLL, Engine, OutboxEnd, OutboxId, Watch};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 const UNDO: Duration = Duration::from_millis(100);
@@ -1466,5 +1467,121 @@ async fn an_original_downloads_before_it_is_forwarded() {
     assert!(!whole.body.missing);
     assert!(whole.body.text.unwrap().contains("The gate moved to B1."));
     assert_eq!(whole.meta.attachments[0].name, "plan.pdf");
+    t.engine.shutdown().await;
+}
+
+/// What the box under a chat sends (docs/adr/0031), from the mail on the server to the bytes that
+/// leave: exactly the people of the chat, by the address they write from, with nobody in Cc or Bcc.
+/// The names and the subject are of the kind that breaks a header.
+#[tokio::test(start_paused = true)]
+async fn a_mail_from_a_chat_goes_to_its_people_and_nobody_else() {
+    let fake = Fake::new(gmail_folders());
+    fake.page(
+        vec![Change::New(RemoteMessage {
+            remote_id: "m1".into(),
+            provider_thread: Some("t1".into()),
+            folders: vec!["INBOX".into()],
+            flags: Flags::default(),
+            received: None,
+            raw: "From: \"Haddad, Lina \\\"LH\\\"\" <Lina@Example.com>\r\n\
+                  Reply-To: Collector <collector@example.net>\r\n\
+                  To: Omar Alias <omar.alias@example.org>, =?utf-8?B?SsO8cmdlbiDDhMOfbGVy?= <juergen@example.com>\r\n\
+                  Cc: <omar@example.org>, =?utf-8?Q?x=0D=0ABcc:_evil@example.net?= <sara@example.com>, lina@example.com\r\n\
+                  Bcc: hidden@example.com\r\n\
+                  Subject: Plan\r\n\
+                  Date: Mon, 09 Nov 2026 09:00:00 +0000\r\n\
+                  Message-ID: <plan@mail.example.com>\r\n\
+                  \r\n\
+                  The plan.\r\n"
+                .as_bytes()
+                .to_vec(),
+        })],
+        "c1",
+        false,
+    );
+    let mut account = gmail_account();
+    account.identities.push(Identity {
+        address: Address {
+            name: Some("Omar, \"Sales\"".into()),
+            email: "omar.alias@example.org".into(),
+        },
+    });
+    let t = setup(account, fake).await;
+    t.start();
+    run_for(1).await;
+
+    let row = t.threads(Query::default()).await.remove(0);
+    let thread = row.id;
+    let messages = t.engine.read(move |s| s.thread(thread)).await.unwrap();
+    let metas: Vec<&MessageMeta> = messages.iter().map(|(meta, _)| meta).collect();
+    let account = t.engine.read(|s| s.accounts()).await.unwrap().remove(0);
+    let mut book = Book::default();
+    book.set_accounts([(
+        account.id,
+        sender::own_addresses(std::slice::from_ref(&account)),
+    )]);
+    book.replace(
+        account.id,
+        vec![chat_thread_in(&row, &metas, &[]).unwrap()],
+    );
+    let chat = book.chats().remove(0);
+    let to: Vec<&str> = chat.to.iter().map(|p| p.email.as_str()).collect();
+    assert_eq!(
+        to,
+        ["juergen@example.com", "Lina@Example.com", "sara@example.com"]
+    );
+    assert_eq!(chat.from, "omar.alias@example.org");
+
+    // As ChatDrafts.qml makes it (tst_ChatSend.qml checks that side).
+    let recipients: Vec<Value> = chat
+        .to
+        .iter()
+        .map(|p| json!({ "name": p.name, "email": p.email, "field": "to", "invalid": false }))
+        .collect();
+    let request: Request = serde_json::from_value(json!({
+        "kind": "new", "account": chat.account, "recipients": recipients, "from": chat.from,
+        "subject": "Lunch\r\nBcc: evil@example.net\r\n\r\nbody", "text": "Bcc: evil@example.net\r\n\r\nHi",
+    }))
+    .unwrap();
+    let mut draft = request.draft(None, 0).unwrap();
+    draft.from = Some(sender::from(&account, request.from.as_deref()));
+    t.engine
+        .send_watched(
+            t.account,
+            draft,
+            None,
+            None,
+            Watch::default(),
+            Some(Duration::ZERO),
+        )
+        .await
+        .unwrap();
+    until_sent(&t).await;
+
+    let sent = t.fake.script().sent.clone();
+    assert_eq!(sent.len(), 1);
+    let raw = String::from_utf8(sent[0].0.clone()).unwrap();
+    let headers = raw.split("\r\n\r\n").next().unwrap();
+    let names: Vec<String> = headers
+        .lines()
+        .filter(|l| !l.starts_with([' ', '\t']))
+        .map(|l| l.split(':').next().unwrap().to_lowercase())
+        .collect();
+    for never in ["cc", "bcc", "reply-to", "in-reply-to", "references"] {
+        assert!(!names.iter().any(|n| n == never), "{never} in {headers}");
+    }
+    let (mail, body) = hyperbox_mime::parse(&sent[0].0, t.account, "sent", None).unwrap();
+    let person = |name: &str, email: &str| Address {
+        name: Some(name.into()),
+        email: email.into(),
+    };
+    assert_eq!(mail.from, person("Omar, \"Sales\"", "omar.alias@example.org"));
+    let sent_to: Vec<&str> = mail.to.iter().map(|a| a.email.as_str()).collect();
+    assert_eq!(sent_to, to, "one address for each person, no more");
+    assert!(mail.to.contains(&person("Jürgen Äßler", "juergen@example.com")));
+    assert!(mail.to.contains(&person("Haddad, Lina \"LH\"", "Lina@Example.com")));
+    assert!(mail.cc.is_empty() && mail.bcc.is_empty());
+    assert!(!mail.subject.contains(['\r', '\n']) && mail.subject.starts_with("Lunch"));
+    assert!(body.text.unwrap().contains("Hi"));
     t.engine.shutdown().await;
 }

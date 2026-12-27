@@ -15,7 +15,10 @@ import "../../../ui/tests/support"
 // chat), entry (the pointer on a message), keys (a message chosen with the arrows), opening (the
 // messages load), empty, offline, hover, pressed, focus, automated (the section open), account (one
 // account's chats), filter, nomatch, folders, loading, nomail, long (long names and lines), many
-// (hundreds of chats, at the end of People).
+// (hundreds of chats, at the end of People). The box under the messages: box (the keyboard in it), write
+// (a text), tall (a long one), both (a group), crowd (many people), everyone (all of them open), changed
+// (the chat has other people now), sent (the undo window), after (no undo
+// window; HYPERBOX_DEMO_STATE=send-offline or send-reject: what comes of it).
 Item {
     id: test
     readonly property bool busy: true
@@ -28,6 +31,7 @@ Item {
 
     Settings { id: look; location: AppInfo.settingsFile; category: "appearance" }
     Settings { id: place; location: AppInfo.settingsFile; category: "window" }
+    Settings { id: undo; location: AppInfo.settingsFile; category: "compose" }
     Component.onCompleted: {
         look.setValue("mode", parts[2])
         look.setValue("theme", "hyperbox")
@@ -39,6 +43,8 @@ Item {
         place.setValue("fullView", false)
         look.sync()
         place.sync()
+        undo.setValue("undoSend", state === "after" ? 0 : 30)
+        undo.sync()
         mainLoader.active = true
     }
     Loader {
@@ -72,8 +78,9 @@ Item {
     function part(chats, total = chats.length) { return { total, unread: 4, chats } }
     function open() {
         const none = part([])
-        if (["chat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus"].includes(state)) click(row("Lina"))
-        else if (state === "group") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
+        if (["chat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus",
+             "box", "write", "tall", "crowd", "everyone", "changed", "sent", "after"].includes(state)) click(row("Lina"))
+        else if (state === "group" || state === "both") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
         else if (state === "account") shell.chooseAccount(1)
         else if (state === "filter") { chats.search.input.forceActiveFocus(); chats.search.text = "li" }
@@ -89,6 +96,20 @@ Item {
             const names = Array.from({ length: 60 }, (_, i) => "Person Number" + (i + 1))
             chats.sections = { people: part(fake("people", names), 480), groups: part(fake("groups", names.slice(0, 20).map(n => n + "+Omar Said")), 90), automated: none }
         }
+    }
+    readonly property string note: "Lunch on Thursday?\nThe new place by the river is open. I can book a table for one o'clock."
+    readonly property int pause: state === "after" ? 4000 : 1600
+    function write() {
+        const box = shell.chatBox
+        const many = Array.from({ length: 24 }, (_, i) => ({ name: ["Lina Haddad", "Prof. Dr. Maximiliane Katharina von Hohenberg", "Al"][i % 3] + " " + (i + 1), email: "person." + (i + 1) + "@example.com" }))
+        if (state === "crowd" || state === "everyone") box.chat = Object.assign({}, box.chat, { to: many })
+        if (state === "changed") shell.compose.chats.write(Object.assign({}, box.chat, { to: many.slice(0, 2) }), { text: note, subject: "" })
+        box.focusText()
+        if (state === "box") return
+        if (state !== "changed") box.textArea.text = state === "tall" ? Array.from({ length: 40 }, (_, i) => "Line " + (i + 1) + " of a long mail.").join("\n") : note
+        box.focusText()
+        if (state === "everyone") box.allPeople = true
+        if (state === "sent" || state === "after") box.send()
     }
     property real since: 0
     function rested(ms) { return Date.now() - since > ms }
@@ -131,9 +152,10 @@ Item {
                   else if (test.state === "focus") {
                       test.chats.focusCurrent()
                       input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
-                  } else if (test.state === "many") test.chats.listView.contentY = 3300
+                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after"].includes(test.state)) test.write()
+                  else if (test.state === "many") test.chats.listView.contentY = 3300
               } },
-            { what: "at rest", until: () => test.rested(1600), then: () => {
+            { what: "at rest", until: () => test.rested(test.pause), then: () => {
                   audit.run(test.main, null)
                   test.main.contentItem.grabToImage(image => { image.saveToFile(test.out); Qt.exit(0) })
               } }

@@ -217,10 +217,13 @@ Item {
                         text: (root.signed ? qsTr("From %1, with your signature") : qsTr("From %1")).arg(root.from)
                     }
                 }
-                // The text was written to other people than those of the chat now.
+                // The text was written to other people than those of the chat now, or from an address
+                // that the account does not have any more.
                 Label {
                     objectName: "chatDiffers"
-                    visible: root.state !== null && root.drafts.differs(root.state, root.chat)
+                    readonly property bool people: root.state !== null && root.drafts.differs(root.state, root.chat)
+                    readonly property bool sender: root.state !== null && !root.drafts.flow.sameAddress(root.state.from, root.from)
+                    visible: people || sender
                     Layout.fillWidth: true
                     Layout.leftMargin: 14
                     Layout.rightMargin: 14
@@ -228,7 +231,9 @@ Item {
                     style: Theme.text.caption
                     color: Theme.warning
                     wrapMode: Text.Wrap
-                    text: qsTr("The people in this chat changed. This mail still goes to those above.")
+                    text: [people ? qsTr("The people in this chat changed. This mail still goes to those above.") : "",
+                           sender ? qsTr("%1 is not an address of this account any more. This mail is from the address above.").arg(root.state?.from ?? "") : ""]
+                        .filter(line => line !== "").join("\n")
                     Accessible.role: Accessible.AlertMessage
                 }
                 T.TextField {

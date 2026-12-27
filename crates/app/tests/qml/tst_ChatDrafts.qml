@@ -140,6 +140,8 @@ Item {
             { what: "one mail", until: () => test.outbox.length === 1 && test.chats.states[test.lina] === undefined && test.flow.toast.visible, then: () => {
                 test.check(test.flow.sends.records.length === 1, "one send, got " + test.flow.sends.records.length)
                 test.check(test.flow.toast.action === "Undo", "the pill has Undo")
+                const pill = test.flow.toast.contentItem
+                test.check(pill.mapToItem(test.box, 0, pill.height).y <= 0, "and hides no part of the box")
                 test.check(test.shell.chatPane.listView.activeFocus, "the keys are with the messages")
                 test.box.focusText()
                 test.type("Newer")
@@ -202,8 +204,35 @@ Item {
                 test.key(Qt.Key_Backspace)
                 test.check(test.chats.states[test.lina] === undefined, "nothing is held")
             } },
-            { what: "a text deleted by hand leaves no draft", until: () => test.drafts.length === 1 && Object.keys(test.flow.writes).length === 0,
-              then: () => test.shell.openChat(test.pair) },
+            { what: "a text deleted by hand leaves no draft", until: () => test.drafts.length === 1 && Object.keys(test.flow.writes).length === 0, then: () => {
+                test.box.focusText()
+                test.type("Sent on the phone")
+                test.chats.save()
+            } },
+
+            // A draft that another device sent or deleted: the store loses it with no word from here.
+            { what: "saved for another device", until: () => test.drafts.length === 2 && Object.keys(test.flow.writes).length === 0, then: () => {
+                const state = test.chats.states[test.lina]
+                Composer.discardDraft(state.draftId, test.flow.revision(state) + 1)
+            } },
+            { what: "it leaves its box, so nobody sends it twice", until: () => test.chats.states[test.lina] === undefined, then: () => {
+                test.check(test.box.textArea.text === "" && !test.box.canSend && test.flow.toast.message.includes("elsewhere"), "empty, got " + test.box.textArea.text)
+                test.flow.toast.close()
+                test.box.focusText()
+                test.type("One")
+                test.chats.save()
+            } },
+            { what: "saved again", until: () => test.drafts.length === 2 && Object.keys(test.flow.writes).length === 0, then: () => {
+                const state = test.chats.states[test.lina]
+                test.kept = state.draftId
+                Composer.discardDraft(state.draftId, test.flow.revision(state) + 1)
+                test.type(" more")
+            } },
+            { what: "newer words stay, as another draft", until: () => test.text(test.lina) === "One more" && test.chats.states[test.lina].draftId !== test.kept, then: () => {
+                test.holds(test.lina, "One more", "kept")
+                test.box.textArea.clear()
+                test.shell.openChat(test.pair)
+            } },
 
             // A group: everyone is named, and a reply is for everyone.
             { what: "a group", until: () => test.shows(test.pair), then: () => {
@@ -240,6 +269,22 @@ Item {
                            "with its people, got " + test.emails(test.flow.sheetState))
                 test.sheet.discardClicked()
                 MailService.removeIdentity(1, "karim.mansour@example.org")
+            } },
+
+            // An alias that goes while a text is from it: the box names the address that sends.
+            { what: "a text from an alias", until: () => !test.sheet.visible, then: () => {
+                test.flow.toast.close()
+                MailService.saveIdentity(1, "sales@example.com", "")
+                test.shell.openChat(test.lina)
+            } },
+            { what: "the alias", until: () => test.shows(test.lina) && test.flow.senderAt("sales@example.com") !== null, then: () => {
+                test.chats.write(Object.assign({}, test.shell.chat, { from: "sales@example.com" }), { text: "From sales", subject: "" })
+                test.check(test.box.from === "sales@example.com" && test.find(test.box, c => c.objectName === "chatDiffers") === null, "from the alias, got " + test.box.from)
+                MailService.removeIdentity(1, "sales@example.com")
+            } },
+            { what: "the alias is gone", until: () => test.flow.senderAt("sales@example.com") === null, then: () => {
+                test.check(test.box.from === "sam@example.com" && test.find(test.box, c => c.objectName === "chatDiffers") !== null, "the box says so, got " + test.box.from)
+                test.box.textArea.clear()
             } },
 
             // The reply of a group, by R, and of a person.
