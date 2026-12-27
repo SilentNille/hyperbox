@@ -43,6 +43,7 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - Never bind a ListView's `section.property` to state that changes with the mailbox: Qt 6.12 walks freed rows and crashes. `ListPane` keeps `"group"`, and the model gives every row an empty group when the view has none.
 - Lists set `reuseItems: true`. Text is `Text.NativeRendering` (through `Label`); `CurveRendering` costs 4 to 6 ms per frame in moving lists.
 - A `ListView` with `reuseItems` that gets a new model drops its pool first (`ListPane.onModelChanged`: reuse off, set the model, reuse on). Qt 6.12 keeps the delegates of removed rows and gives them to the new model with the old one's roles, so its new roles are `undefined`.
+- Never set a ListView's `currentIndex` in a handler of the model's `rowsInserted`: the view takes the new rows after it and pushes the index on by their number. Set it with `Qt.callLater` (`AppShell`, `nextWaits`).
 - The kit `Select` makes its list on the first open: `select.list` is null until then.
 - A Repeater whose array model is computed again on each choice makes all its rows again: the clicked box loses its focus, and the next click lands on an unplaced row. Give it a model that does not change with the choice (the keys), and let the row look up the rest.
 - A window that unloads its content with a list on show sets the list's `model` to null first (`OriginalWindow.unload`). The list goes a turn later, and with rows still to make it warns "Cannot create delegate" now and then.

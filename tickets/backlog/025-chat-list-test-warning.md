@@ -15,3 +15,4 @@
 - [ ] It passes 60 of 60 runs.
 
 ## Log
+- From T-007: it comes each time in this order: a chat of 50 loaded rows, then a chat with one thread, then that thread is deleted (`index out range 31 0`). The list that shrinks is a view of the thread model that still makes a row of the long chat.

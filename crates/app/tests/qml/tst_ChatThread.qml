@@ -249,6 +249,20 @@ Item {
             ...rest("after the delete", () => {
                 check(test.onScreen(), "its message is on the screen")
                 test.marked("after a delete")
+                check(test.shell.readerActions.current.inInbox, "it is in the Inbox")
+                test.key(Qt.Key_E)
+            }),
+            { what: "an archived thread stays open in its chat", until: () => test.beside && test.shell.readerActions.current?.inInbox === false,
+              then: () => test.shell.readerActions.runOpen(test.opened, "inbox") },
+            { what: "so does one that moves to another folder", until: () => test.beside && test.shell.readerActions.current?.inInbox === true,
+              then: () => {
+                  const next = test.shell.threads.threadId(test.rows.currentIndex + 1)
+                  test.shell.readerActions.runOpen(test.opened, "spam")
+                  test.opened = next
+              } },
+            { what: "spam leaves the chat, and the older thread opens", until: () => test.beside, then: () => {} },
+            ...rest("after the spam", () => {
+                test.marked("after spam")
                 test.rows.contentY -= 2500
             }),
             ...rest("much older messages", () => test.openMessage(2)),
