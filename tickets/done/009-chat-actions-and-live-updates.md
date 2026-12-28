@@ -15,7 +15,7 @@ Chats react to read, archive, delete and new mail without a restart.
 - [x] A notification opens the right chat and thread.
 
 ## Done when
-- [ ] Tests cover each action, undo, and new mail while the person reads older mail. (final test)
+- [x] Tests cover each action, undo, and new mail while the person reads older mail.
 
 ## Log
 - **Was there already** (T-005 to T-007, with tests): archived threads stay, deleted ones leave, new mail keeps the reader's place, a notification opens its chat and thread.
@@ -25,3 +25,4 @@ Chats react to read, archive, delete and new mail without a restart.
 - **Checks**: new `tst_ChatLive` (sent mail, Undo, one send, never twice; delete and Undo from another chat and of a chat's only thread; Mark all as read) and `tst_ChatSends` (another Message-ID); `tst_Format`, `names::` and `chats::` in core; 10 older chat tests. All passed. Captures in dark and light (`.agent/captures/009/`).
 - **Open**: after a restart, a mail that still waits shows only in the Outbox. The chat's line in the list changes when the server's copy comes. A text sent from the full composer shows then, too. A server that keeps no copy: the mail shows until the app closes.
 - **To test at the end**: a real Gmail and IMAP account (the mail shows once); a notification clicked right after the start, before the chats are read (it opens the Inbox); offline and refused mail in the chat, in both themes; Undo of an archive, then new mail; Classic compare; full runs and clippy.
+- **Final test, 2026-12-28**: full Rust and QML runs show no new failure. Fixed: the toast covered the text of a mail that waits or was refused (`tst_ChatSendOffline` checks it). A notification at the start opened the right chat and thread; offline and refused looked at in both themes. Not tested: a real Gmail or IMAP account.

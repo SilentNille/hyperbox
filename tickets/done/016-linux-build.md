@@ -25,3 +25,4 @@ The friend can download and start this version on Linux.
 - **Not tested**: a start through FUSE (the container unpacks the file), Wayland, a real graphics card, a real account, the launcher entry and its icon, the tray and the keyring.
 - **Open, for the owner**: an artifact needs a GitHub login and ends after 90 days. A release or another place for the file is the owner's decision.
 - **To test at the end**: run the workflow on the final code and give the friend that file; on a real Linux desktop go through the guide once, from the download to the removal, with a Gmail app password.
+- **Final test, 2026-12-28**: not run again on the final code: start the workflow by hand after the merge. The Linux tests of the app crate, render and QML are still open.

@@ -5,7 +5,7 @@ What the first session knew and had not merged. Read only the part for your tick
 ## State
 - Done, merged, pushed: T-001 to T-008, T-017, T-018.
 - Built on `chat-next`: T-009 to T-016. With them all features of chat mode are built.
-- Left: the final test of `chat-next` against `.agent/baseline/` (each ticket's Log has "To test at the end"), then the merge into `main`. T-019 to T-026 come after it.
+- The final test of `chat-next` is done (2026-12-28; the last line of each ticket's Log). Left: the merge into `main`, then the Linux workflow by hand (T-016). T-019 to T-026 come after it.
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
@@ -13,6 +13,7 @@ What the first session knew and had not merged. Read only the part for your tick
 - `export QMAKE=$HOME/Qt/6.12.0/macos/bin/qmake CARGO_BUILD_JOBS=6` before `hb.py`. Do not set `HYPERBOX_CAPTURE_PLATFORM`: the tests then open real windows and fail (`docs/agents/macos.md`, "QML tests"). No `timeout` command. zsh fails on an unmatched glob.
 - A Rust change in the app crate costs a rebuild of `hyperbox-capture` (`cargo build -p hyperbox --bin hyperbox-capture`) before a QML test sees it; the first full build took 3.5 min. A QML change needs no build. New QML files go in `qml_files` and new bridge files in the Rust list of `crates/app/build.rs`.
 - Do not edit sources while a build runs.
+- While the screen is locked, a capture driver gets no keyboard focus (keys do nothing). The QML tests pass.
 - `hb.py` in an exported copy of `main` still loads the QML of the folder the binary was built in, so it is no baseline for QML.
 - Classic baseline captures from unchanged QML: `target/chat-baseline/thread-{dark,light}-classic-right-1440x900.png` (gitignored). A capture opens at the window size of the one before it (shared home): run it with its own `TMPDIR`. Same command: `python3 tools/hb.py capture crates/app/tests/capture/LayoutsApp.qml <dir>/thread-dark-classic-right-1440x900.png 1440 900 dark`.
 - `hb.py run` starts `target/debug/Hyperbox Devel.app/Contents/MacOS/hyperbox --demo`; set `HYPERBOX_HOME` to a scratch folder and stop it by that path.
