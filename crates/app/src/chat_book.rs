@@ -181,12 +181,19 @@ async fn keep_current(s: &'static Service) {
 /// The Account's Threads that are in a chat: the store file's query, or in the demo, the same
 /// from the engine's store.
 async fn read(s: &Service, account: AccountId) -> Result<Vec<ChatThread>> {
-    if let Some(read) = s.store_read(move |store| store.chat_threads(account)).await {
-        return read;
+    let read = match s.store_read(move |store| store.chat_threads(account)).await {
+        Some(read) => read,
+        None => {
+            (s.engine)
+                .read(move |store| read_contract(store, account))
+                .await
+        }
+    };
+    let mut threads = read?;
+    for thread in &mut threads {
+        thread.snippet = hyperbox_mime::chat_line(&thread.snippet);
     }
-    s.engine
-        .read(move |store| read_contract(store, account))
-        .await
+    Ok(threads)
 }
 
 /// `SqliteStore::chat_threads` with the `Store` contract only. For a small store: one page holds
@@ -214,19 +221,26 @@ fn read_contract(store: &dyn Store, account: AccountId) -> Result<Vec<ChatThread
 /// The first Message of each of these Threads.
 pub(crate) async fn openers(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<Opener>> {
     let asked = ids.clone();
-    if let Some(read) = s.store_read(move |store| store.openers(&asked)).await {
-        return read;
+    let read = match s.store_read(move |store| store.openers(&asked)).await {
+        Some(read) => read,
+        None => {
+            (s.engine)
+                .read(move |store| {
+                    let mut found = Vec::new();
+                    for id in ids {
+                        let messages = store.thread(id)?;
+                        found.extend(opener_in(id, messages.iter().map(|(meta, _)| meta)));
+                    }
+                    Ok(found)
+                })
+                .await
+        }
+    };
+    let mut openers = read?;
+    for opener in &mut openers {
+        opener.text = hyperbox_mime::chat_line(&opener.text);
     }
-    s.engine
-        .read(move |store| {
-            let mut found = Vec::new();
-            for id in ids {
-                let messages = store.thread(id)?;
-                found.extend(opener_in(id, messages.iter().map(|(meta, _)| meta)));
-            }
-            Ok(found)
-        })
-        .await
+    Ok(openers)
 }
 
 /// A chat that `filter` (lower case) finds: a part of a name or an address.

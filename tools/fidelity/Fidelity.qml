@@ -17,9 +17,11 @@ Item {
         id: body
         width: 800
         images: true
-        reader: fetcher
         onReadyChanged: if (ready) settle.start()
     }
+    // Not the body's `reader`: with one, a body shows only a message of the store.
+    Connections { target: body.page; function onImageRequested(url) { fetcher.fetchImage(url, -1) } }
+    Connections { target: fetcher; function onImageReady(url, bytes) { body.page?.supplyImage(url, bytes) } }
     Timer { id: settle; interval: 2500; onTriggered: {
         console.log("PAGEHEIGHT " + Math.round(body.pageHeight))
         if (body.page) {
@@ -34,7 +36,8 @@ Item {
             for (const line of body.page.tree().split("\n")) if (line.length) console.log("TREE " + line)
             for (const o of body.page.ops()) console.log("OPS " + o.op + " " + Math.round(o.x) + "," + Math.round(o.y) + " " + Math.round(o.width) + "x" + Math.round(o.height) + " " + (o.op === "fill" ? o.color.toString() : "") + " " + (o.text || "").slice(0, 30))
         }
-        test.busy = false } }
+        // The page itself, not the window: a Mac's window is never taller than its screen.
+        body.grabToImage(result => { result.saveToFile(test.out); Qt.quit() }, Qt.size(body.width, body.height)) } }
     readonly property bool wantTree: out.endsWith("-dump.png")
     Component.onCompleted: {
         const xhr = new XMLHttpRequest()
@@ -42,5 +45,5 @@ Item {
         xhr.onreadystatechange = () => { if (xhr.readyState === XMLHttpRequest.DONE) { if (xhr.responseText.length === 0) console.error("FAIL: empty " + file); body.html = xhr.responseText } }
         xhr.send()
     }
-    Component.onDestruction: if (busy) console.error("FAIL: not ready " + file)
+    Component.onDestruction: if (!body.ready) console.error("FAIL: not ready " + file)
 }
