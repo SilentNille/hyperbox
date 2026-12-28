@@ -100,7 +100,7 @@ ReaderPane {
         id: stack
         Layout.fillWidth: true
         matchHtmlMail: root.shell.matchHtmlMail
-        replyAllFirst: root.shell.defaultReplyAll
+        replyAllFirst: root.shell.replyAllFirst
         preparedPages: root.shell.preparedPages
         gravatar: root.shell.gravatar
         companyLogos: root.shell.companyLogos

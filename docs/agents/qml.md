@@ -29,6 +29,7 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - A signal or property cannot be named `left`, `right`, `top` or `bottom` on an Item: the anchor lines have these names.
 - A handler or binding in an object (`foo: () => foo.all()`) finds the object's own property `foo` before the file's id `foo`. Give the property another name than the id it takes.
 - `onSomethingChanged` can run before the bindings that read `something`. React to the property you need (`onImportOfferedChanged`), not to its source.
+- The QML engine has no `Array.flatMap`: write `[].concat(...list.map(f))`.
 
 ## Making parts and keeping them
 - A Popup (ToolTip, Menu, Drawer) makes its `contentItem` and `background` when the popup is made, not when it opens. A part that every control holds goes in a Loader with `active: control.visible`; a costly hidden part is made only while visible.

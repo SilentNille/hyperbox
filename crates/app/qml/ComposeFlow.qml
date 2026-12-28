@@ -94,6 +94,7 @@ Item {
         return Object.assign({}, state, {account: -1})
     }
     onAccountsChanged: {
+        chats.accountsChanged()
         refreshSignatures()
         if (sheetState) sheetState = withAvailableSender(sheetState)
         for (const w of windows) w.state = withAvailableSender(w.state)
@@ -159,6 +160,7 @@ Item {
         const before = previousDrafts
         previousDrafts = drafts
         if (!before?.length) return
+        chats.draftsChanged(before)
         for (const host of hosts()) {
             const state = stateOf(host)
             const id = state?.draftId
@@ -193,7 +195,7 @@ Item {
     readonly property var replyLine: replying ? null
         : closedReply && inThread(closedReply.message)
             ? { message: closedReply.message, mode: closedReply.kind, text: closedReply.text,
-                to: closedReply.recipients.filter(r => r.field !== "bcc").map(r => r.name),
+                to: (visible => chats.on ? Format.whoLabels(visible) : visible.map(r => r.name))(closedReply.recipients.filter(r => r.field !== "bcc")),
                 saved: savedDraft(closedReply.draftId)?.updated ?? 0 }
         : storedReply ? { message: storedReply.message, mode: storedReply.kind, text: storedReply.snippet, to: storedReply.to,
                           saved: storedReply.updated }
@@ -238,7 +240,9 @@ Item {
     // Composer answers it (`asked`). Another draft or a new message can open before they come.
     property var discarding: []
     function discardSaved(id) {
-        if (discarding.includes(id)) return
+        if (discarding.includes(id) || chats.sending(id)) return
+        const inChat = chats.take(id)
+        if (inChat) return discard(inChat)
         if (!windowOf(id)) discarding = discarding.concat([id])
         resumeDraft(id)
     }
@@ -250,7 +254,7 @@ Item {
     }
     function openLine() {
         if (closedReply && inThread(closedReply.message)) show(closedReply)
-        else if (storedReply) open(storedReply.kind, storedReply.message)
+        else if (storedReply) open((heldReply(storedReply.message) ?? storedReply).kind, storedReply.message)
     }
     // Discard on the open reply box. A reply on its way to the Outbox stays with its send.
     function discardReply() {
@@ -281,7 +285,7 @@ Item {
             discardSaved(storedReply.id)
         }
     }
-    readonly property bool inlineEditing: replying && (replyEditor.editor.activeFocus
+    readonly property bool inlineEditing: chats.editing || replying && (replyEditor.editor.activeFocus
         || replyEditor.recipientEditor.toInput.activeFocus || replyEditor.recipientEditor.ccInput.activeFocus
         || replyEditor.recipientEditor.bccInput.activeFocus)
 
@@ -353,6 +357,12 @@ Item {
     property var openingReply: null
     function resumeDraft(id) {
         openingReply = null
+        // From the box of its chat, with its last words. One that comes to the box comes here now.
+        if (chats.sending(id)) return
+        const onItsWay = chats.loading[id] !== undefined
+        const inChat = chats.take(id)
+        if (inChat) return restored(inChat)
+        if (onItsWay) return
         // A draft open in a window shows there; it never opens twice.
         const win = windowOf(id)
         if (win) raiseWindow(win)
@@ -448,6 +458,7 @@ Item {
                 return false
             }
         }
+        chats.save()
         for (const host of hosts()) writerOf(host).flush()
         const problem = Composer.flushDrafts()
         if (problem === "") return true
@@ -487,6 +498,9 @@ Item {
     // The sends of this run. The engine is called only for the person's own action: Undo and a
     // countdown held by the pointer, the focus or the quit question.
     readonly property alias sends: sends
+    // The texts in the boxes under the chats. They are no hosts: ChatDrafts holds and shows them.
+    readonly property alias chats: chats
+    ChatDrafts { id: chats; flow: flow }
     readonly property alias heldOutbox: sends.heldOutbox
     SendTracker {
         id: sends
@@ -562,16 +576,53 @@ Item {
         if (address) open("new", -1, address, null, "", via)
     }
     function reply(all) {
-        const target = keyTarget()
-        if (target !== -1) answer(all ? "replyAll" : "reply", target)
+        const target = answered()
+        if (target === -1) return
+        const held = all === defaultReplyAll ? heldReply(target) : null
+        if (held) open(held.kind, held.message)
+        else answer(all ? "replyAll" : "reply", target)
     }
     // Settings › Compose › Default reply: R is that reply and Shift R (`other`) the other one. A
     // message with nobody else to add gets Reply.
     property bool defaultReplyAll: false
     property var canReplyAllTo: id => true
+    // Chat mode, where the default reply changes with the chat (docs/adr/0031): R and the reply bar
+    // go to the reply that is there, with its own mode and people, and a reply out of sight never
+    // gets more people.
+    readonly property bool keepsReplies: chats.on
+    // The message that a key answers: with a box open its own, so no key takes its text to others.
+    function answered() {
+        return keepsReplies && replyState && inThread(replyState.message) ? replyState.message : keyTarget()
+    }
+    // The reply or forward to `message` that is there (open, closed or saved): { kind, message }, or null.
+    function heldTo(message) {
+        if (!keepsReplies) return null
+        const holds = s => !!s && s.kind !== "new" && s.message === message
+        // A send's draft is its pill's (storedReply).
+        const ours = id => !sends.records.some(r => String(r.draftId) === String(id))
+        return hosts().map(stateOf).concat([closedReply]).find(holds)
+            ?? Object.values(writes).find(w => !w.remove && holds(w.state) && ours(w.state.draftId))?.state
+            ?? drafts.find(d => holds(d) && ours(d.id)) ?? null
+    }
+    // The one of the open thread, whichever message it answers, else the one to `target`.
+    function heldReply(target) {
+        if (!keepsReplies) return null
+        return [replyState, closedReply].find(s => !!s && inThread(s.message)) ?? heldTo(storedReply?.message ?? target)
+    }
+    // A closed or saved reply that opens for `kind`.
+    function reopened(state, kind) {
+        const next = withReplyMode(state, kind)
+        const known = state.recipients.map(r => r.email.toLowerCase())
+        return keepsReplies && next.recipients.some(r => !known.includes(r.email.toLowerCase())) ? state : next
+    }
     function replyByKey(other) {
-        const target = keyTarget()
+        const target = answered()
         if (target === -1) return
+        const held = other ? null : heldReply(target)
+        if (held) {
+            open(held.kind, held.message)
+            return
+        }
         const all = defaultReplyAll !== other
         const kind = all && canReplyAllTo(target) ? "replyAll" : "reply"
         Analytics.count(kind === "replyAll" ? "reply_all" : "reply", "shortcut")
@@ -580,7 +631,7 @@ Item {
     // Reply to list (Ctrl Shift L): only to mail that came through a list people can post to.
     property var canReplyListTo: id => false
     function replyToList() {
-        const target = keyTarget()
+        const target = answered()
         if (target !== -1 && canReplyListTo(target)) answer("replyList", target)
     }
     // Focus is in the reply box, also on its buttons: its own keys (Ctrl Shift L) win.
@@ -601,7 +652,7 @@ Item {
         Composer.attachMessage(msg)
     }
     function forward() {
-        const target = keyTarget()
+        const target = answered()
         if (target === -1) return
         const blocked = forwardBlocked(target)
         if (blocked) notify(blocked)
@@ -784,13 +835,13 @@ Item {
             replyState = null
         }
         if (kind !== "new" && closedReply && closedReply.message === msg && inThread(msg)) {
-            show(withReplyMode(closedReply, kind))
+            show(reopened(closedReply, kind))
             return
         }
         if (kind !== "new") {
             const writing = Object.values(writes).find(w => !w.remove && w.state.kind !== "new" && w.state.message === msg)
             if (writing) {
-                show(withReplyMode(writing.state, kind))
+                show(reopened(writing.state, kind))
                 return
             }
             const saved = JSON.parse(Composer.draftsJson).find(d => d.message === msg && d.kind !== "new")
@@ -821,7 +872,7 @@ Item {
                 if (windows.includes(host)) {
                     raiseWindow(host)
                 } else {
-                    switchMode(host, kind)
+                    switchMode(host, reopened(fieldsOf(host, false), kind).kind)
                     popOut(host)
                 }
                 return
@@ -830,7 +881,7 @@ Item {
                 : Object.values(writes).find(w => !w.remove && w.state.kind !== "new" && w.state.message === msg)?.state
             if (writing) {
                 if (writing === closedReply) closedReply = null
-                openWindow(withReplyMode(writing, kind))
+                openWindow(reopened(writing, kind))
                 return
             }
             const saved = drafts.find(d => d.message === msg && d.kind !== "new")
@@ -859,7 +910,7 @@ Item {
     // else in the sheet.
     function show(state, inSheet) {
         readSnippets()
-        state = withAvailableSender(state)
+        state = withAvailableSender(chats.moveOut(state))
         const open = windowOf(state.draftId)
         if (open) {
             raiseWindow(open)
@@ -1435,13 +1486,16 @@ Item {
         if (!options.checked && askBeforeSend(state, options))
             return
         Analytics.count(options.at ? "schedule_send" : "send", options.via ?? "button")
-        const host = hostWhere(s => s.key === state.key) ?? sheet
+        // The box of a chat is no host.
+        const host = chats.holds(state.key) ? null : hostWhere(s => s.key === state.key) ?? sheet
         const watch = watchOf(formOf(host)?.sendButton ?? null, options.at ?? null)
-        const writer = writerOf(host)
-        writer.stop()
-        writer.dirty = false
+        if (host) {
+            const writer = writerOf(host)
+            writer.stop()
+            writer.dirty = false
+        }
         submit(state, false)
-        const origin = host === replyEditor ? "reply" : host === sheet ? "sheet" : "window"
+        const origin = !host ? "chat" : host === replyEditor ? "reply" : host === sheet ? "sheet" : "window"
         const undoMs = options.at ? null : undoSeconds() > 0 ? undoSeconds() * 1000 + foldMs(origin) : 0
         // The keys go to the reader while the reply is on its way: Z takes it back, J and K go on.
         // Before the box goes inert, which keeps the keys it has.
@@ -1460,9 +1514,10 @@ Item {
         }))
     }
     // The fold of the reply box or the sheet into its countdown belongs to the undo window, so the
-    // countdown lands with the whole time the person chose. A window does not fold.
+    // countdown lands with the whole time the person chose. A window and a chat's box do not fold.
+    function folds(origin) { return origin === "reply" || origin === "sheet" }
     function foldMs(origin) {
-        if (origin === "window") return 0
+        if (!folds(origin)) return 0
         return Theme.motionScale > 0 ? 940 : 470
     }
     // The images a send shows by `cid:` (compose::InlineFile).
@@ -1496,6 +1551,9 @@ Item {
     }
     Binding { target: sheet.recipientEditor; property: "externalEmails"; value: flow.externalOf(flow.sheetState) }
     Binding { target: flow.replyEditor?.recipientEditor ?? null; property: "externalEmails"; value: flow.externalOf(flow.replyState) }
+    // Chat mode names who a mail goes to in every composer.
+    Binding { target: sheet.recipientEditor; property: "tellApart"; value: flow.chats.on }
+    Binding { target: flow.replyEditor?.recipientEditor ?? null; property: "tellApart"; value: flow.chats.on }
     // Cancel if someone replies: in a reply only.
     Binding { target: sheet.sendButton; property: "canCancelOnReply"; value: flow.isReply(flow.sheetState?.kind) }
     Binding { target: flow.replyEditor?.sendButton ?? null; property: "canCancelOnReply"; value: flow.isReply(flow.replyState?.kind) }
@@ -1800,7 +1858,7 @@ Item {
     }
     // `r` left its box or its sheet with the stage's fold, and comes back the same way, unless it
     // only comes back to be deleted.
-    function unfolds(r, via) { return !!stage && !!r && r.mode === "now" && r.origin !== "window" && r.detached && via !== "delete" }
+    function unfolds(r, via) { return !!stage && !!r && r.mode === "now" && folds(r.origin) && r.detached && via !== "delete" }
     // "Delete draft" in the Outbox (C12, C15): the Message comes back as its draft, which is
     // discarded at once with the usual "Draft discarded" and Undo.
     function deleteOutbox(outbox) { undo(outbox, flow, "delete") }
@@ -1930,6 +1988,7 @@ Item {
             replyLeft(r.state.message)
         }
         // A window stays with its toast until the message leaves.
+        chats.sent(r.key)
         const win = windows.find(w => w.state.key === r.key)
         if (win) keepSentWindow(win, r.outbox)
     }
@@ -2187,6 +2246,7 @@ Item {
 
         function onDraftOpened(json, asked) {
             let state = JSON.parse(json)
+            if (flow.chats.opened(state, asked)) return
             // Discard on a draft's card or line.
             if (flow.takeDiscarding(asked)) {
                 flow.discard(state)
@@ -2196,11 +2256,12 @@ Item {
             const wanted = flow.awaits(asked) ? flow.awaiting : null
             if (wanted) {
                 flow.awaiting = null
-                if (wanted.kind) state = flow.withReplyMode(state, wanted.kind)
+                if (wanted.kind) state = flow.reopened(state, wanted.kind)
             }
             flow.openSaved(state, wanted?.inWindow === true)
         }
         function onDraftOpenFailed(text, asked) {
+            if (flow.chats.opened(null, asked)) return
             if (!flow.takeDiscarding(asked) && flow.awaits(asked)) flow.awaiting = null
             flow.notify(text)
         }
@@ -2493,7 +2554,7 @@ Item {
             if (r?.archived && flow.isReply(state.kind)) {
                 flow.openingReply = state
                 replyLoadDeadline.restart()
-            } else
+            } else if (!flow.chats.takeBack(state))
                 flow.restored(state)
             if (r) flow.sends.release(r.key)
         }
@@ -2911,6 +2972,8 @@ Item {
             // Its toast fades out before the window hides.
             property bool leaving: false
             closing: flow.quitting
+            // As for the sheet and the reply: other people or another mode alone are saved too.
+            onStateChanged: if (state) writer.edit()
             onCloseRequested: flow.closeWindow(w)
             pills.flow: flow
             DraftWriter { id: writer; host: w }
@@ -2994,6 +3057,7 @@ Item {
             form.onSendLaterChosen: when => flow.send(flow.fieldsOf(w), { at: when, via: "compose_window" })
             form.sendButton.canCancelOnReply: flow.isReply(w.state?.kind)
             form.recipientEditor.externalEmails: flow.externalOf(w.state)
+            form.recipientEditor.tellApart: flow.chats.on
             form.onSendAndArchiveClicked: flow.send(flow.fieldsOf(w), { archive: true, via: "compose_window" })
             form.onDiscardClicked: {
                 const state = flow.fieldsOf(w)

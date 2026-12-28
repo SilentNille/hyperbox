@@ -19,6 +19,21 @@ QtObject {
         onTriggered: Format.clockMs = Date.now()
     }
 
+    // How chat mode names `people` ({ name, email }) that a mail goes to: a name, or the address when
+    // the name does not say who it is (none, one that reads as an address, one that two people have).
+    // In a list a name has no comma, and its letters keep their direction to themselves.
+    function whoLabels(people) {
+        const names = people.map(p => p.name && p.name !== p.email && !/[@<>\uFE6B\uFF20\uFF1C\uFF1E]/.test(p.name) ? p.name : "")
+        const many = people.length > 1
+        return people.map((p, i) => {
+            const name = names[i]
+            if (!name || people.some((other, k) => other.email.toLowerCase() !== p.email.toLowerCase() && names[k].toLowerCase() === name.toLowerCase()))
+                return p.email
+            const plain = many ? name.replace(/[,;\u060C\u061B\u3001\uFF0C\uFF1B]+/g, "") : name
+            return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\uD802\uD803\uD83A\uD83B]/.test(plain) ? "\u2068" + plain + "\u2069" : plain
+        })
+    }
+
     function displayTime(seconds) {
         const reference = now ?? clockMs
         return relativeTimestamps

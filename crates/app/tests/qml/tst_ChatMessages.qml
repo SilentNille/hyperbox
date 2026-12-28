@@ -131,7 +131,7 @@ Item {
               then: () => {
                   check(test.rows.atNewest, "at its newest message, wherever the chat before was")
                   check(test.named("chatTitle").text === "Dana Fikri, Lina Haddad, Omar Farouk", "its names")
-                  check(test.find(test.pane, c => c.text === "Gmail · 4 people") !== null, "how many people")
+                  check(test.named("chatSubtitle").text === "4 people" && test.find(test.pane, c => c.text === "Gmail ·") !== null, "how many people")
                   const names = [0, 1, 2, 3, 4].map(i => test.part(i, "chatFrom")?.text)
                   check(names.join() === "Lina Haddad,You,Omar Farouk,Dana Fikri,Lina Haddad", "who wrote each message, got " + names)
                   check(test.named("chatStart") !== null, "all of its mail is here")

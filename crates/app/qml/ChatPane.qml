@@ -139,6 +139,7 @@ Item {
                     Accessible.role: Accessible.Heading
                 }
                 RowLayout {
+                    id: under
                     Layout.fillWidth: true
                     spacing: 6
                     AccountMark {
@@ -147,12 +148,25 @@ Item {
                         tone: root.account?.tone ?? 1
                     }
                     Label {
+                        visible: root.markAccount && root.account !== null
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         elide: Text.ElideRight
-                        text: (root.markAccount && root.account ? root.account.name + " · " : "")
-                            + (root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? "")
+                        text: (root.account?.name ?? "") + " ·"
+                    }
+                    // The address of a person shows in full: a name can be anyone's.
+                    Label {
+                        objectName: "chatSubtitle"
+                        Layout.fillWidth: true
+                        Layout.leftMargin: root.markAccount ? -2 : 0
+                        Layout.minimumWidth: Math.min(Math.ceil(implicitWidth), under.width - (root.markAccount ? 18 : 0))
+                        style: Theme.text.caption
+                        color: Theme.fgSubtle
+                        wrapMode: Text.WrapAnywhere
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? ""
                     }
                 }
             }

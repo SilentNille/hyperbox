@@ -104,7 +104,7 @@ fn address(value: &str) -> Option<String> {
 }
 
 /// Senders that never read replies.
-fn no_reply(address: &str) -> bool {
+pub fn no_reply(address: &str) -> bool {
     let local = address.split('@').next().unwrap_or_default();
     let local: String = local
         .split('+')
@@ -112,6 +112,7 @@ fn no_reply(address: &str) -> bool {
         .unwrap_or_default()
         .chars()
         .filter(|c| !matches!(c, '-' | '_' | '.'))
+        .map(|c| c.to_ascii_lowercase())
         .collect();
     local.starts_with("noreply")
         || local.starts_with("donotreply")

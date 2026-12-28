@@ -27,7 +27,7 @@ Item {
     property bool quitHold: false
 
     // One record per send:
-    //   key, mode (now | later), origin (reply | sheet | window), slot (the flow or a window),
+    //   key, mode (now | later), origin (reply | sheet | window | chat), slot (the flow or a window),
     //   kind, account, thread, replyTo, draftId, state (the composition as sent),
     //   options { archive, at }, undoMs (0: Undo send is off), outbox (-1 until the ack),
     //   newerThan (the newest Outbox row at Send), deadline and heldMs (the row's sendAtMs and

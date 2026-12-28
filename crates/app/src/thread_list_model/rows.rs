@@ -206,7 +206,7 @@ pub(super) async fn add_openers(
                 from: if own {
                     "You".into()
                 } else {
-                    view::display_name(&o.from)
+                    view::chat_name(&o.from)
                 },
                 email: o.from.email,
                 date: o.date,

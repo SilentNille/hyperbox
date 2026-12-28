@@ -41,7 +41,7 @@ Item {
         }
         return null
     }
-    function namesOf(chat) { return chat.people.map(p => p.name || p.email) }
+    function namesOf(chat) { return Format.whoLabels(chat.people) }
     // The name of a chat, with every person in full.
     function nameOf(chat) { return namesOf(chat).join(", ") || qsTr("Notes to yourself") }
     // In the list a group has first names, so more of its people show.
