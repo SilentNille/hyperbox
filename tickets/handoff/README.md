@@ -4,8 +4,7 @@ What the first session knew and had not merged. Read only the part for your tick
 
 ## State
 - Done, merged, pushed: T-001 to T-008, T-017, T-018.
-- T-008: finished on the branch `ticket/008-send-from-chat`, not merged. It waits for a review of one question: can mail go to the wrong people?
-- T-009 to T-016: not started.
+- T-009 to T-016: built one after another on the branch `chat-next`, tested together at the end against `.agent/baseline/`, then merged into `main`.
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
