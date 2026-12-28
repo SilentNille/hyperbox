@@ -1,5 +1,7 @@
 //! The Threads that chats show (docs/adr/0031).
 
+use std::collections::BTreeMap;
+
 use hyperbox_core::chats::ChatThread;
 use hyperbox_core::contract::query::Term;
 
@@ -222,4 +224,66 @@ fn the_opener_is_the_first_message_that_is_no_draft() {
     let messages = f.store.thread(thread).unwrap();
     let demo = opener_in(thread, messages.iter().map(|(meta, _)| meta));
     assert_eq!(demo.as_ref(), openers.first());
+}
+
+/// The chats keep the Threads in memory and read only those that `changed_threads` names: after
+/// each kind of write that must give what a read of the whole Account gives.
+#[test]
+fn reading_the_changed_threads_gives_what_a_full_read_gives() {
+    let mut f = fixture();
+    let folders = [
+        folder("INBOX", "Inbox", Some(FolderRole::Inbox)),
+        folder("Bin", "Bin", None),
+        folder("Trash", "Trash", Some(FolderRole::Trash)),
+    ];
+    let ids = f.store.set_folders(f.account, &folders).unwrap();
+    let (account, trash) = (f.account, ids[2].id);
+    let changed = f.store.changed_threads().unwrap();
+    assert!(changed.take().is_none(), "the first read is of everything");
+    let mut kept: BTreeMap<ThreadId, ChatThread> = BTreeMap::new();
+    let mut check = |store: &SqliteStore, step: &str, names: bool| {
+        let written = changed.take();
+        assert_eq!(written.is_some(), names, "{step}");
+        let found = if let Some(ids) = written {
+            assert!(!ids.is_empty(), "{step}");
+            kept.retain(|id, _| !ids.contains(id));
+            let ids: Vec<_> = ids.into_iter().collect();
+            store.chat_threads_of(&ids).unwrap()
+        } else {
+            kept.clear();
+            store.chat_threads(account).unwrap()
+        };
+        kept.extend(found.into_iter().map(|t| (t.id, t)));
+        let full = sorted(store.chat_threads(account).unwrap());
+        assert_eq!(kept.values().cloned().collect::<Vec<_>>(), full, "{step}");
+        full.len()
+    };
+    f.add(&in_folder(account, "a", ids[0].id));
+    f.add(&in_folder(account, "b", ids[0].id));
+    f.add(&in_folder(account, "c", ids[1].id));
+    assert_eq!(check(&f.store, "new mail", true), 3);
+    let seen = Flags {
+        seen: true,
+        ..Flags::default()
+    };
+    f.store.set_flags(account, "a", seen).unwrap();
+    check(&f.store, "read", true);
+    let mut both = reply(account, "d", "a");
+    both.references = vec!["a@example.com".into(), "b@example.com".into()];
+    f.add(&both);
+    assert_eq!(check(&f.store, "two threads are one", true), 2);
+    f.store.set_message_folders(account, "d", &[trash]).unwrap();
+    check(&f.store, "to Trash", true);
+    f.store.set_folders(account, &folders).unwrap();
+    f.store.set_flags(account, "a", Flags::default()).unwrap();
+    check(&f.store, "the same folders name nothing", true);
+    f.store.delete_message(account, "d").unwrap();
+    check(&f.store, "deleted", true);
+    let bin = [
+        folders[0].clone(),
+        folder("Bin", "Bin", Some(FolderRole::Trash)),
+        folders[2].clone(),
+    ];
+    f.store.set_folders(account, &bin).unwrap();
+    assert_eq!(check(&f.store, "a folder is Trash now", false), 1);
 }

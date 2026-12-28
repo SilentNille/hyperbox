@@ -1033,8 +1033,7 @@ impl qobject::ThreadListModel {
         }
         let mut ids: Vec<ThreadId> = self.sending.iter().map(|s| s.thread).collect();
         if let Some(chat) = self.view.chat() {
-            let held: HashSet<ThreadId> = crate::chat_book::threads(chat).into_iter().collect();
-            ids.retain(|id| held.contains(id));
+            crate::chat_book::keep_in(chat, &mut ids);
         }
         ids.sort();
         ids.dedup();

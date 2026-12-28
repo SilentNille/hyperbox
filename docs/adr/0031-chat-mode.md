@@ -21,7 +21,7 @@ Some people want mail that works like a chat app: one entry per contact, and the
 - **Read receipts**: Hyperbox never asks for one and never sends one. Incoming ones are not in chats. They stay in the normal folders. A mail is a receipt only when its parts say so and it has nothing else; a delivery failure and every unclear report show.
 
 ## How
-- `hyperbox-store` reads the first message and the state of each thread (`chats.rs`), outside the `Store` contract, as `contacts.rs` does. The app groups them in memory (`crates/core/src/chats.rs`) and reads an account again after its mail changed: the engine's event names only the account.
+- `hyperbox-store` reads the first message and the state of each thread (`chats.rs`), outside the `Store` contract, as `contacts.rs` does. The app groups them in memory (`crates/core/src/chats.rs`) and then reads only the threads that changed: the engine's event names only the account, so the store's connection notes the threads it writes, in memory (`changed.rs`).
 - There is **no schema change and no contract change**. A store used by this fork still opens in the original Hyperbox, and a merge from upstream cannot collide with a migration of ours.
 - `ThreadListModel` gets a view of one chat: a list of thread ids, read with the contract's `matching_thread_ids` and `thread_rows`. Paging, live updates, archive, delete and sending rows stay the same code.
 

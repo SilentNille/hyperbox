@@ -1,8 +1,10 @@
 //! The store speed check: 100,000 Messages in a file database. Run it with
 //! `cargo test --release -p hyperbox-store --test speed -- --ignored --nocapture`.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use hyperbox_core::chats::{Book, ChatThread};
 use hyperbox_core::contract::model::{
     Account, AccountId, Address, AttachmentInfo, CredentialRef, Endpoint, Flags, FolderId,
     FolderRole, GrantId, MailBackend, MailSemantics, MessageBody, MessageId, MessageMeta,
@@ -17,6 +19,8 @@ const MESSAGES: usize = 100_000;
 const VOCABULARY: usize = 5_000;
 /// Messages per `upsert_messages` call, as one sync page.
 const BATCH: usize = 500;
+/// A change of the chat, and an update after a new mail, off the GUI thread.
+const CHAT_LIMIT: Duration = Duration::from_millis(50);
 const LIMIT: Duration = Duration::from_millis(20);
 /// The composer's people are read in the background after a sync.
 const CORRESPONDENTS_LIMIT: Duration = Duration::from_millis(500);
@@ -338,5 +342,237 @@ fn first_page_and_search_with_100k_messages() {
             first.max(median) < CORRESPONDENTS_LIMIT,
             "correspondents took {first:?} / {median:?}"
         );
+    }
+}
+
+/// Mail as a person with one large Account has it: 2,000 correspondents of whom a few write very
+/// often, groups, machine mail, read receipts and some Trash.
+fn fill_chats(store: &mut SqliteStore) -> AccountId {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let id = store.add_account(&account(0, false)).unwrap();
+    let folders = store
+        .set_folders(
+            id,
+            &[
+                ("INBOX", Some(FolderRole::Inbox)),
+                ("Archive", Some(FolderRole::Archive)),
+                ("Trash", Some(FolderRole::Trash)),
+            ]
+            .map(|(name, role)| RemoteFolder {
+                remote_id: name.into(),
+                name: name.into(),
+                role,
+            }),
+        )
+        .unwrap();
+    let me = Address {
+        name: Some("Me".into()),
+        email: "me0@example.com".into(),
+    };
+    let person = |rank: usize| Address {
+        name: Some(format!("Person {}", word(rank))),
+        email: format!("{}@example{}.com", word(rank), rank % 7),
+    };
+    let mut made = 0;
+    let mut batch = Vec::with_capacity(BATCH);
+    while made < MESSAGES {
+        let first = made + 1;
+        let robot = rng.chance(40);
+        let size = if robot { 1 } else { 1 + rng.below(5) };
+        // Machine mail has senders of its own.
+        let rank = rng.rank() % 2_000 + if robot { 2_000 } else { 0 };
+        let mut people = vec![person(rank)];
+        if !robot && rng.chance(15) {
+            people.extend((0..1 + rng.below(4)).map(|n| person(rank / 4 + n + 1)));
+        }
+        let mut date = 1_600_000_000 + rng.below(5 * 365 * 86_400) as i64;
+        for n in 0..size.min(MESSAGES - made) {
+            made += 1;
+            let own = !robot && rng.chance(40);
+            let receipt = !robot && n > 0 && rng.chance(3);
+            let (from, to) = if own && !receipt {
+                (me.clone(), people.clone())
+            } else {
+                let others = people[1..].iter().cloned();
+                (people[0].clone(), others.chain([me.clone()]).collect())
+            };
+            let part = |mime_type: &str| AttachmentInfo {
+                name: "a".into(),
+                mime_type: mime_type.into(),
+                size: 1000,
+                part: "2".into(),
+                inline: false,
+            };
+            let text = words(&mut rng, 25);
+            let meta = MessageMeta {
+                id: MessageId(0),
+                account: id,
+                remote_id: format!("r{made}"),
+                message_id: Some(format!("m{made}@example.com")),
+                in_reply_to: (n > 0).then(|| format!("m{first}@example.com")),
+                references: (n > 0)
+                    .then(|| format!("m{first}@example.com"))
+                    .into_iter()
+                    .collect(),
+                provider_thread: None,
+                subject: format!("Subject {first}"),
+                from,
+                reply_to: Vec::new(),
+                to,
+                cc: Vec::new(),
+                bcc: Vec::new(),
+                date,
+                snippet: match rng.below(10) {
+                    0 => format!("{text} &amp; https://example.com/{made} {text}"),
+                    1 => format!("<p>{text}</p><p>{text}</p>"),
+                    _ => text,
+                }
+                .chars()
+                .take(200)
+                .collect(),
+                flags: Flags {
+                    seen: rng.chance(90),
+                    ..Flags::default()
+                },
+                folders: vec![folders[if rng.chance(2) { 2 } else { rng.below(2) }].id],
+                attachments: if receipt {
+                    vec![part("message/disposition-notification")]
+                } else if rng.chance(10) {
+                    vec![part("application/pdf")]
+                } else {
+                    Vec::new()
+                },
+                automated: robot || receipt,
+                list_post: None,
+                size: 4000,
+            };
+            batch.push((meta, MessageBody::default()));
+            if batch.len() == BATCH {
+                store.upsert_messages(&batch).unwrap();
+                batch.clear();
+            }
+            date += 600 + rng.below(86_400) as i64;
+        }
+    }
+    store.upsert_messages(&batch).unwrap();
+    id
+}
+
+/// Runs `f` and prints how long it took.
+fn step<R>(name: &str, f: impl FnOnce() -> R) -> R {
+    let t = Instant::now();
+    let out = f();
+    println!("  {name:<44} {:>9.2?}", t.elapsed());
+    out
+}
+
+fn clean(mut threads: Vec<ChatThread>) -> Vec<ChatThread> {
+    step("clean the lines", || {
+        for t in &mut threads {
+            t.snippet = hyperbox_mime::chat_line(&t.snippet);
+        }
+    });
+    threads
+}
+
+/// Chat mode on one Account of 100,000 Messages, as `chat_book.rs` and `thread_list_model.rs` do
+/// it, without the JSON and Qt.
+#[test]
+#[ignore = "slow: builds a database of 100,000 Messages"]
+fn chats_with_100k_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::env::var_os("HYPERBOX_SPEED_CHATS_DB")
+        .map_or_else(|| dir.path().join("chats.db"), Into::into);
+    if !path.exists() {
+        fill_chats(&mut SqliteStore::open(&path).unwrap());
+    }
+    let mut store = SqliteStore::open(&path).unwrap();
+    let account = store.accounts().unwrap()[0].id;
+    let mut book = Book::default();
+    book.set_accounts([(account, vec!["me0@example.com".into()])]);
+
+    println!("first load");
+    let t = Instant::now();
+    let threads = clean(step("read the Threads", || {
+        store.chat_threads(account).unwrap()
+    }));
+    step("into the book", || book.replace(account, threads));
+    let chats = step("group", || book.chats());
+    let load = t.elapsed();
+    println!("  = {load:.2?}, {} chats", chats.len());
+
+    let query = query::parse("-in:trash -in:spam").unwrap();
+    let mut sizes: HashMap<&str, usize> = HashMap::new();
+    for row in store
+        .threads(
+            &query,
+            Page {
+                before: None,
+                limit: u32::MAX,
+            },
+        )
+        .unwrap()
+    {
+        *sizes
+            .entry(book.chat_of(row.id).unwrap_or_default())
+            .or_default() += 1;
+    }
+    let largest = (chats.iter())
+        .max_by_key(|c| sizes.get(c.key.as_str()))
+        .unwrap();
+    let mut change = Duration::ZERO;
+    for (name, chat) in [("largest", largest), ("newest", &chats[0])] {
+        println!("change to the {name} chat");
+        let t = Instant::now();
+        // Twice, as the list does: once for the page, once for the count.
+        let mut rows = Vec::new();
+        for _ in 0..2 {
+            let ids = step("its Threads", || book.threads(&chat.key));
+            rows = step("its rows", || {
+                let ids = store.matching_thread_ids(&query, &ids).unwrap();
+                store.thread_rows(&ids).unwrap()
+            });
+            step("without receipts", || book.leave_out_receipts(&mut rows));
+        }
+        let page: Vec<_> = rows.iter().take(50).map(|r| r.id).collect();
+        step("the first Messages", || store.openers(&page).unwrap());
+        let took = t.elapsed();
+        println!("  = {took:.2?}, {} Threads", rows.len());
+        change = change.max(took);
+    }
+
+    println!("update after a new mail");
+    let (mut meta, body) = store
+        .thread(book.threads(&largest.key)[0])
+        .unwrap()
+        .remove(0);
+    meta.remote_id = format!("new{}", std::process::id());
+    meta.message_id = Some(format!("{}@new.example.com", meta.remote_id));
+    meta.date = 1_900_000_000;
+    let changed = store.changed_threads().unwrap();
+    changed.take();
+    store.upsert_messages(&[(meta, body)]).unwrap();
+    let reader = SqliteStore::open(&path).unwrap();
+    let t = Instant::now();
+    let ids: Vec<_> = changed.take().unwrap().into_iter().collect();
+    let threads = clean(step("read the changed Threads", || {
+        reader.chat_threads_of(&ids).unwrap()
+    }));
+    step("into the book", || book.update(&ids, threads));
+    let chats = step("group", || book.chats());
+    let update = t.elapsed();
+    println!("  = {update:.2?}");
+
+    let mut full = Book::default();
+    full.set_accounts([(account, vec!["me0@example.com".into()])]);
+    full.replace(account, clean(reader.chat_threads(account).unwrap()));
+    assert!(
+        chats == full.chats(),
+        "the update gives what a full read gives"
+    );
+    if !cfg!(debug_assertions) {
+        assert!(load < Duration::from_secs(1), "first load {load:?}");
+        assert!(change < CHAT_LIMIT, "chat change {change:?}");
+        assert!(update < CHAT_LIMIT, "update {update:?}");
     }
 }

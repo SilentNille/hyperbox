@@ -1,6 +1,6 @@
 //! `ChatBook`: the chats of the mail (docs/adr/0031) for the chat list. The app keeps one
-//! [`Book`], read off the GUI thread and again for an Account whose mail changed. Nothing is read
-//! before the first `ChatBook` is made, so Classic does not pay for it.
+//! [`Book`], read off the GUI thread; after that it reads only the Threads that changed. Nothing
+//! is read before the first `ChatBook` is made, so Classic does not pay for it.
 //!
 //! `json`: `{ people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with at most
 //! `limit` chats, newest first (`hyperbox_core::chats::Chat`, with [`closed`]).
@@ -54,9 +54,8 @@ pub mod qobject {
     impl cxx_qt::Threading for ChatBook {}
 }
 
-use std::collections::HashSet;
 use std::pin::Pin;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
@@ -82,7 +81,8 @@ pub(crate) struct Reads {
 }
 
 struct Shared {
-    book: Mutex<Book>,
+    /// A read-write lock: the GUI thread asks the book while another thread groups the chats.
+    book: RwLock<Book>,
     reads: watch::Sender<Reads>,
 }
 
@@ -93,15 +93,20 @@ fn shared() -> &'static Shared {
     SHARED.get_or_init(|| {
         service().spawn(keep_current(service()));
         Shared {
-            book: Mutex::default(),
+            book: RwLock::default(),
             reads: watch::Sender::default(),
         }
     })
 }
 
-fn book() -> MutexGuard<'static, Book> {
+fn book() -> RwLockReadGuard<'static, Book> {
     let book = &shared().book;
-    book.lock().unwrap_or_else(PoisonError::into_inner)
+    book.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn change() -> RwLockWriteGuard<'static, Book> {
+    let book = &shared().book;
+    book.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The Threads of the chat `key`, newest first.
@@ -109,34 +114,50 @@ pub(crate) fn threads(key: &str) -> Vec<ThreadId> {
     book().threads(key)
 }
 
+/// Keeps those of the Threads that the chat `key` holds.
+pub(crate) fn keep_in(key: &str, ids: &mut Vec<ThreadId>) {
+    let book = book();
+    ids.retain(|id| book.chat_of(*id) == Some(key));
+}
+
 /// Takes the read receipts out of the rows of a chat.
 pub(crate) fn leave_out_receipts(rows: &mut [ThreadRow]) {
     book().leave_out_receipts(rows);
 }
 
-/// Reads every Account once, then each one again after its mail changed.
+/// Reads every Account once, then the Threads that changed.
 async fn keep_current(s: &'static Service) {
     let mut events = s.engine.events();
     let mut accounts = s.watch_accounts();
-    let mut stale: Option<HashSet<AccountId>> = None; // None: every Account
+    let mut all = true;
     loop {
+        // The threads of a new Account wait for a read that knows it.
+        all |= accounts.has_changed().unwrap_or(false);
         let known: Vec<_> = accounts.borrow_and_update().values().cloned().collect();
         let own = known
             .iter()
             .map(|a| (a.id, own_addresses(std::slice::from_ref(a))));
-        book().set_accounts(own.collect::<Vec<_>>());
+        change().set_accounts(own.collect::<Vec<_>>());
         let mut error = String::new();
-        for a in known {
-            if stale.as_ref().is_some_and(|ids| !ids.contains(&a.id)) {
-                continue;
+        // Also before a read of everything: what is written from here on is for the next one.
+        let written = s.written_threads().await.filter(|_| !all);
+        all = false;
+        if let Some(ids) = written {
+            match read_some(s, ids.clone()).await {
+                Ok(threads) => change().update(&ids, threads),
+                Err(e) => error = e.to_string(),
             }
-            match read(s, a.id).await {
-                Ok(threads) => book().replace(a.id, threads),
-                Err(e) => {
-                    log::warn!("the chats did not load: {e}");
-                    error = e.to_string();
+        } else {
+            for a in known {
+                match read(s, a.id).await {
+                    Ok(threads) => change().replace(a.id, threads),
+                    Err(e) => error = e.to_string(),
                 }
             }
+        }
+        if !error.is_empty() {
+            log::warn!("the chats did not load: {error}");
+            all = true;
         }
         shared().reads.send_modify(|r| {
             r.done += 1;
@@ -144,56 +165,56 @@ async fn keep_current(s: &'static Service) {
         });
         // A sync saves several pages a second: the changes during this pause are one read.
         tokio::time::sleep(Service::BUSY).await;
-        let mut changed = HashSet::new();
-        let mut all = false;
-        while changed.is_empty() && !all {
+        loop {
             tokio::select! {
                 update = accounts.changed() => {
                     if update.is_err() {
                         return;
                     }
                     all = true;
+                    break;
                 }
                 event = events.recv() => match event {
-                    Ok(Event::ThreadsChanged { account }) => { changed.insert(account); }
-                    Err(RecvError::Lagged(_)) => all = true,
+                    Ok(Event::ThreadsChanged { .. }) | Err(RecvError::Lagged(_)) => break,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return,
                 }
             }
         }
         tokio::time::sleep(Service::SETTLE).await;
-        loop {
-            use tokio::sync::broadcast::error::TryRecvError;
-            match events.try_recv() {
-                Ok(Event::ThreadsChanged { account }) => {
-                    changed.insert(account);
-                }
-                Ok(_) => {}
-                Err(TryRecvError::Lagged(_)) => all = true,
-                Err(_) => break,
-            }
-        }
-        stale = (!all).then_some(changed);
+        // The next read has what these name.
+        events = events.resubscribe();
     }
 }
 
 /// The Account's Threads that are in a chat: the store file's query, or in the demo, the same
 /// from the engine's store.
 async fn read(s: &Service, account: AccountId) -> Result<Vec<ChatThread>> {
-    let read = match s.store_read(move |store| store.chat_threads(account)).await {
+    match s
+        .store_read(move |store| store.chat_threads(account).map(clean))
+        .await
+    {
         Some(read) => read,
         None => {
             (s.engine)
-                .read(move |store| read_contract(store, account))
+                .read(move |store| read_contract(store, account).map(clean))
                 .await
         }
-    };
-    let mut threads = read?;
+    }
+}
+
+/// Those of the Threads that are in a chat, from the store file.
+async fn read_some(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<ChatThread>> {
+    let read = s.store_read(move |store| store.chat_threads_of(&ids).map(clean));
+    read.await.unwrap_or_else(|| Ok(Vec::new()))
+}
+
+/// Makes the lines ready to show. On the thread that read them: a large Account has many.
+fn clean(mut threads: Vec<ChatThread>) -> Vec<ChatThread> {
     for thread in &mut threads {
         thread.snippet = hyperbox_mime::chat_line(&thread.snippet);
     }
-    Ok(threads)
+    threads
 }
 
 /// `SqliteStore::chat_threads` with the `Store` contract only. For a small store: one page holds
@@ -338,21 +359,27 @@ impl cxx_qt::Initialize for qobject::ChatBook {
         let mut view = self.view.subscribe();
         let mut reads = shared().reads.subscribe();
         service().spawn(async move {
+            // The chats of the last read: another view of them is only another list.
+            let mut chats = Arc::new(Vec::new());
+            let mut grouped = None;
             loop {
                 let read = reads.borrow_and_update().clone();
                 let shown = view.borrow_and_update().clone();
                 // Grouping a large mailbox takes a while: never on the runtime's own threads.
+                let last = (grouped == Some(read.done)).then(|| Arc::clone(&chats));
                 let made = tokio::task::spawn_blocking(move || {
-                    let chats = book().chats();
+                    let chats = last.unwrap_or_else(|| Arc::new(book().chats()));
                     let current = chats.iter().find(|c| c.key == shown.current);
-                    (
-                        list(&chats, shown.account, &shown.filter, shown.limit),
-                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string()),
-                    )
+                    let current =
+                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string());
+                    let json = list(&chats, shown.account, &shown.filter, shown.limit);
+                    (chats, json, current)
                 });
-                let Ok((json, current)) = made.await else {
+                let Ok((made, json, current)) = made.await else {
                     return;
                 };
+                chats = made;
+                grouped = Some(read.done);
                 if qt
                     .queue(move |model| model.publish(&json, &current, &read))
                     .is_err()
@@ -404,8 +431,8 @@ impl qobject::ChatBook {
     }
 
     fn chat_of(&self, thread: f64) -> QString {
-        let key = book().chat_of(ThreadId(thread as i64)).unwrap_or_default();
-        QString::from(key.as_str())
+        let book = book();
+        QString::from(book.chat_of(ThreadId(thread as i64)).unwrap_or_default())
     }
 
     fn unread_in(&self, key: &QString) -> QString {

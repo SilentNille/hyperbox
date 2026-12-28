@@ -6,7 +6,7 @@ use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
     AccountId, Address, AttachmentInfo, FolderId, MessageMeta, ThreadId, ThreadRow,
 };
-use rusqlite::Row;
+use rusqlite::{Row, ToSql};
 
 use crate::codec::{Json, json};
 use crate::{Db, SqliteStore};
@@ -53,14 +53,24 @@ const THREADS: &str = concat!(
             SELECT 1 FROM message_folders mf JOIN folders d ON d.id = mf.folder
             WHERE mf.message = k.id AND d.role IN ('trash', 'spam'))
         ORDER BY k.date DESC, k.id DESC LIMIT 1)
-    WHERE t.account = ?"
+    WHERE "
 );
 
 impl SqliteStore {
     /// The Account's Threads that are in a chat.
     pub fn chat_threads(&self, account: AccountId) -> Result<Vec<ChatThread>> {
-        let mut stmt = self.conn.prepare_cached(THREADS).db()?;
-        stmt.query_map([account.0], chat_thread)
+        self.chat_threads_where("t.account = ?", account.0)
+    }
+
+    /// Those of these Threads that are in a chat, of any Account.
+    pub fn chat_threads_of(&self, threads: &[ThreadId]) -> Result<Vec<ChatThread>> {
+        self.chat_threads_where("t.id IN (SELECT value FROM json_each(?))", json(threads)?)
+    }
+
+    fn chat_threads_where(&self, filter: &str, value: impl ToSql) -> Result<Vec<ChatThread>> {
+        let sql = format!("{THREADS}{filter}");
+        let mut stmt = self.conn.prepare_cached(&sql).db()?;
+        stmt.query_map([value], chat_thread)
             .db()?
             .collect::<rusqlite::Result<_>>()
             .db()

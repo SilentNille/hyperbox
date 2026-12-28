@@ -1,6 +1,7 @@
 //! Chats: the Threads of an Account grouped by the people on them (docs/adr/0031). Pure data, no
 //! store and no Qt: the app reads the Threads, keeps them in a [`Book`] and shows its chats.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
@@ -102,8 +103,17 @@ pub struct Person {
 }
 
 /// An address as the grouping compares it.
-fn plain(email: &str) -> String {
-    email.trim().to_lowercase()
+fn plain(email: &str) -> Cow<'_, str> {
+    let email = email.trim();
+    // Most are lower case as they are: a book compares some 100,000 of them.
+    if email
+        .bytes()
+        .any(|b| b.is_ascii_uppercase() || !b.is_ascii())
+    {
+        Cow::Owned(email.to_lowercase())
+    } else {
+        Cow::Borrowed(email)
+    }
 }
 
 /// The name as a chat shows it, if it names a person and not an address.
@@ -132,42 +142,69 @@ fn apart(people: impl Iterator<Item = Person>) -> Vec<Person> {
 pub struct Book {
     /// The Accounts' own addresses and aliases, as [`plain`] gives them.
     own: HashMap<AccountId, HashSet<String>>,
-    threads: HashMap<ThreadId, ChatThread>,
+    threads: HashMap<ThreadId, Kept>,
+}
+
+/// A Thread with the key of its chat, which asks for every address on it.
+#[derive(Debug)]
+struct Kept {
+    thread: ChatThread,
+    key: String,
 }
 
 impl Book {
     /// The Accounts with their own addresses. Threads of another Account leave the book.
     pub fn set_accounts(&mut self, accounts: impl IntoIterator<Item = (AccountId, Vec<String>)>) {
-        self.own = accounts
+        let own = accounts
             .into_iter()
-            .map(|(id, own)| (id, own.iter().map(|a| plain(a)).collect()))
+            .map(|(id, own)| (id, own.iter().map(|a| plain(a).into_owned()).collect()))
             .collect();
-        self.threads
-            .retain(|_, t| self.own.contains_key(&t.account));
+        if self.own == own {
+            return;
+        }
+        self.own = own;
+        let threads = std::mem::take(&mut self.threads);
+        self.insert(threads.into_values().map(|k| k.thread));
     }
 
     /// The Account's Threads, read again. An Account the book does not know changes nothing.
     pub fn replace(&mut self, account: AccountId, threads: Vec<ChatThread>) {
-        self.threads.retain(|_, t| t.account != account);
-        if self.own.contains_key(&account) {
-            self.threads.extend(threads.into_iter().map(|t| (t.id, t)));
+        self.threads.retain(|_, k| k.thread.account != account);
+        self.insert(threads);
+    }
+
+    /// The Threads `ids`, read again. One that is not in `threads` is in no chat any more.
+    pub fn update(&mut self, ids: &[ThreadId], threads: Vec<ChatThread>) {
+        for id in ids {
+            self.threads.remove(id);
+        }
+        self.insert(threads);
+    }
+
+    fn insert(&mut self, threads: impl IntoIterator<Item = ChatThread>) {
+        for thread in threads {
+            if self.own.contains_key(&thread.account) {
+                let (section, people) = self.place(&thread);
+                let key = key(thread.account, section, people.keys());
+                self.threads.insert(thread.id, Kept { thread, key });
+            }
         }
     }
 
     fn is_own(&self, account: AccountId, email: &str) -> bool {
         self.own
             .get(&account)
-            .is_some_and(|own| own.contains(&plain(email)))
+            .is_some_and(|own| own.contains(plain(email).as_ref()))
     }
 
     /// The address of one of the person's Accounts, whichever.
     fn is_mine(&self, email: &str) -> bool {
         let email = plain(email);
-        self.own.values().any(|own| own.contains(&email))
+        self.own.values().any(|own| own.contains(email.as_ref()))
     }
 
     /// The people of the Thread's chat by address, and its section.
-    fn place<'a>(&self, t: &'a ChatThread) -> (Section, BTreeMap<String, &'a Address>) {
+    fn place<'a>(&self, t: &'a ChatThread) -> (Section, BTreeMap<Cow<'a, str>, &'a Address>) {
         // Machine mail belongs to its sender, whoever else got it.
         let sender_only = t.automated && !self.is_own(t.account, &t.from.email);
         let others: &[Address] = if sender_only { &[] } else { &t.recipients };
@@ -188,13 +225,15 @@ impl Book {
 
     /// Every chat, newest first.
     pub fn chats(&self) -> Vec<Chat> {
-        let mut chats: HashMap<String, Chat> = HashMap::new();
+        let mut chats: HashMap<&str, Chat> = HashMap::new();
         // The newest name each address gave itself, else the newest name others gave it.
-        let mut names: HashMap<(AccountId, String), (bool, Timestamp, &str)> = HashMap::new();
-        for t in self.threads.values() {
-            let written = [(&t.last_from, true), (&t.from, true)];
+        let mut names: HashMap<(AccountId, Cow<str>), (bool, Timestamp, &str)> = HashMap::new();
+        for Kept { thread: t, .. } in self.threads.values() {
+            // Often the same person: one look is enough.
+            let first = (t.from != t.last_from).then_some((&t.from, true));
+            let written = std::iter::once((&t.last_from, true)).chain(first);
             let given = t.recipients.iter().map(|a| (a, false));
-            for (a, own_words) in written.into_iter().chain(given) {
+            for (a, own_words) in written.chain(given) {
                 let name = a.name.as_deref().map_or("", str::trim);
                 if name.is_empty() {
                     continue;
@@ -207,12 +246,9 @@ impl Book {
             }
         }
         // Newest first, the id breaks a tie: a chat's first Thread here gives its line.
-        let mut threads: Vec<&ChatThread> = self.threads.values().collect();
-        threads.sort_by_key(|t| std::cmp::Reverse((t.date, t.id)));
-        for t in threads {
-            let (section, people) = self.place(t);
-            let key = key(t.account, section, people.keys());
-            let chat = chats.entry(key.clone()).or_insert_with(|| {
+        for Kept { thread: t, key } in newest_first(self.threads.values()) {
+            let chat = chats.entry(key).or_insert_with(|| {
+                let (section, people) = self.place(t);
                 let people = apart(people.iter().map(|(email, a)| {
                     Person {
                         name: names
@@ -225,7 +261,7 @@ impl Book {
                 let mut to = people.clone();
                 to.retain(|p| !self.is_mine(&p.email));
                 Chat {
-                    key,
+                    key: key.clone(),
                     account: t.account,
                     section,
                     people,
@@ -254,20 +290,17 @@ impl Book {
 
     /// The Threads of the chat `key`, newest first.
     pub fn threads(&self, key: &str) -> Vec<ThreadId> {
-        let mut found: Vec<&ChatThread> = self
-            .threads
-            .values()
-            .filter(|t| self.key_of(t) == key)
-            .collect();
-        found.sort_by_key(|t| std::cmp::Reverse((t.date, t.id)));
-        found.into_iter().map(|t| t.id).collect()
+        let found = self.threads.values().filter(|k| k.key == key);
+        newest_first(found).iter().map(|k| k.thread.id).collect()
     }
 
     /// Takes the read receipts out of a chat's rows: their date, their number and their unread
     /// state. The rows are newest first again.
     pub fn leave_out_receipts(&self, rows: &mut [ThreadRow]) {
         for row in rows.iter_mut() {
-            if let Some(t) = self.threads.get(&row.id).filter(|t| t.receipts > 0) {
+            if let Some(t) =
+                (self.threads.get(&row.id).map(|k| &k.thread)).filter(|t| t.receipts > 0)
+            {
                 row.date = t.date;
                 row.unread = t.unread;
                 row.count = row.count.saturating_sub(t.receipts);
@@ -279,19 +312,20 @@ impl Book {
     /// The unread Threads of the chat `key`, newest first.
     pub fn unread(&self, key: &str) -> Vec<ThreadId> {
         let mut found = self.threads(key);
-        found.retain(|id| self.threads[id].unread);
+        found.retain(|id| self.threads[id].thread.unread);
         found
     }
 
     /// The chat that holds the Thread.
-    pub fn chat_of(&self, thread: ThreadId) -> Option<String> {
-        self.threads.get(&thread).map(|t| self.key_of(t))
+    pub fn chat_of(&self, thread: ThreadId) -> Option<&str> {
+        self.threads.get(&thread).map(|k| k.key.as_str())
     }
+}
 
-    fn key_of(&self, t: &ChatThread) -> String {
-        let (section, people) = self.place(t);
-        key(t.account, section, people.keys())
-    }
+fn newest_first<'a>(threads: impl Iterator<Item = &'a Kept>) -> Vec<&'a Kept> {
+    let mut threads: Vec<&Kept> = threads.collect();
+    threads.sort_by_key(|k| std::cmp::Reverse((k.thread.date, k.thread.id)));
+    threads
 }
 
 /// `1/p/lina@example.com`: the Account, the kind (machine mail or people) and the addresses. An
@@ -299,14 +333,14 @@ impl Book {
 fn key<'a>(
     account: AccountId,
     section: Section,
-    people: impl Iterator<Item = &'a String>,
+    people: impl Iterator<Item = &'a Cow<'a, str>>,
 ) -> String {
     let kind = if section == Section::Automated {
         "a"
     } else {
         "p"
     };
-    let people: Vec<&str> = people.map(String::as_str).collect();
+    let people: Vec<&str> = people.map(AsRef::as_ref).collect();
     format!("{}/{kind}/{}", account.0, people.join(","))
 }
 
@@ -527,10 +561,13 @@ mod tests {
     #[test]
     fn a_reply_by_someone_else_does_not_move_a_thread() {
         let mut t = thread(1, lina(), &[me()]);
-        let before = book(vec![t.clone()]).chat_of(ThreadId(1));
+        let before = book(vec![t.clone()]);
         t.last_from = omar();
         t.date = 9;
-        assert_eq!(book(vec![t]).chat_of(ThreadId(1)), before);
+        assert_eq!(
+            book(vec![t]).chat_of(ThreadId(1)),
+            before.chat_of(ThreadId(1))
+        );
     }
 
     #[test]

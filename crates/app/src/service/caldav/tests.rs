@@ -71,6 +71,7 @@ fn open(dir: &Path, secrets: Arc<dyn Secrets>, net: Arc<FakeCalDav>) -> Service 
         runtime,
         engine: parts.engine,
         reads: parts.reads,
+        changed: None,
         accounts: tokio::sync::watch::Sender::new(parts.accounts),
         account_changes: Default::default(),
         changes: Default::default(),
