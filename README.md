@@ -38,106 +38,48 @@
   </tr>
 </table>
 
-## Install
+<p align="center">
+  <img src="docs/images/hyperchat-chat-dark.png#gh-dark-mode-only" alt="Hyperchat: the chat list with people and groups, and an open chat with Lina Haddad in the Gmail account." width="880">
+  <img src="docs/images/hyperchat-chat-light.png#gh-light-mode-only" alt="Hyperchat: the chat list with people and groups, and an open chat with Lina Haddad in the Gmail account." width="880">
+</p>
 
-```sh
-curl -fsSL https://hyperbox.email/install.sh | sh
-```
+<h1 align="center">Hyperchat</h1>
 
-<sub>Linux x86_64 and aarch64 (beta) · macOS on Apple silicon and Intel · the app updates itself · `sh -s -- --uninstall` removes it · Windows: below</sub>
+<p align="center"><b>Hyper fast email client for the modern human, written in Rust.</b><br>Email as a chat: every conversation with a person in one list, across all your accounts.</p>
 
-<details>
-<summary><b>Arch Linux</b></summary>
-<br>
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-5a49f0?style=flat-square" alt="License: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-5a49f0?style=flat-square" alt="Platform: Linux, macOS and Windows">
+  <img src="https://img.shields.io/badge/Rust-2024-5a49f0?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024 edition">
+  <img src="https://img.shields.io/badge/Qt-6%20%C2%B7%20QML-5a49f0?style=flat-square&logo=qt&logoColor=white" alt="Qt 6 and QML">
+  <a href="https://github.com/daedlock/hyperbox"><img src="https://img.shields.io/badge/fork%20of-daedlock%2Fhyperbox-5a49f0?style=flat-square&logo=github&logoColor=white" alt="Fork of daedlock/hyperbox"></a>
+</p>
 
-```sh
-yay -S hyperbox-bin
-```
+<p align="center">
+  <a href="#chat-mode">Chat mode</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#credits">Credits</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
-pacman updates it.
+> **Hyperchat is a fork of [Hyperbox](https://hyperbox.email) by [Hossam Saraya](https://github.com/daedlock).** Hyperbox is the original email client. Hyperchat keeps all of it and adds a **chat mode** (see [ADR 0031](docs/adr/0031-chat-mode.md)). With Mail view set to Classic, Hyperchat behaves like Hyperbox. Both are free software under GPL-3.0-or-later.
 
-</details>
+## Chat mode
 
-<details>
-<summary><b>Nix</b> · NixOS and Nix on Linux</summary>
-<br>
+Chat mode shows your mail as conversations with people, the way a messenger does. Each person and each group of people has one chat, across every account you add. You read the newest message at the bottom, reply in a box under the chat, and see what is sent, waiting or refused.
 
-```sh
-nix profile install github:daedlock/hyperbox
-```
+- **One list for people.** Chats are grouped into People, Groups and Automated (newsletters and notices stay out of the way, one click away).
+- **Reply where you read.** The composer sits under the chat and chooses the sending account and the recipient.
+- **Sent with a pause.** A message waits a few seconds with an Undo before it leaves your computer.
+- **Nothing lost.** A message that waits or fails stays in the chat, and the chat keeps its place after a restart.
 
-The flake builds Hyperbox from source with the Qt of nixpkgs. `nix profile upgrade hyperbox` updates it. In a NixOS configuration, add the flake as an input and `inputs.hyperbox.packages.${pkgs.system}.default` to `environment.systemPackages`.
+Switch the Mail view between **Chat** and **Classic** in Settings.
 
-</details>
+## Build from source
 
-<details>
-<summary><b>AppImage</b> · Ubuntu, Debian, Fedora and others</summary>
-<br>
-
-1. Download the AppImage from the [releases page](https://github.com/daedlock/hyperbox/releases) (`linux-aarch64` on an ARM machine: beta, Ubuntu 24.04 or later).
-2. Make it executable and start it once:
-
-   ```sh
-   mkdir -p ~/Applications && mv ~/Downloads/Hyperbox-*-linux-x86_64.AppImage ~/Applications/Hyperbox.AppImage
-   chmod +x ~/Applications/Hyperbox.AppImage && ~/Applications/Hyperbox.AppImage
-   ```
-
-3. Hyperbox is now in your launcher.
-
-No start? Install `fuse3`. On a tiling window manager, start a [keyring](docs/install.md#keyring-linux) first.
-
-</details>
-
-<details>
-<summary><b>macOS</b> · Homebrew or DMG</summary>
-<br>
-
-With [Homebrew](https://brew.sh):
-
-```sh
-brew install --cask daedlock/tap/hyperbox
-```
-
-Or by hand:
-
-1. Download the DMG for your Mac from the [releases page](https://github.com/daedlock/hyperbox/releases): `macos-arm64` for Apple silicon (M1 and later), `macos-x86_64` for an Intel Mac.
-2. Drag Hyperbox to Applications.
-3. At the first open, macOS cannot verify Hyperbox (it is signed, not notarized). Click **Done**, then **System Settings › Privacy & Security › Open Anyway**. This happens once.
-
-</details>
-
-<details>
-<summary><b>Windows</b> · installer or Scoop</summary>
-<br>
-
-In PowerShell:
-
-```powershell
-irm https://hyperbox.email/install.ps1 | iex
-```
-
-It takes the installer for your PC (x64, or ARM64: beta), checks it against `SHA256SUMS` and installs Hyperbox for your user. With [Scoop](https://scoop.sh):
-
-```powershell
-scoop bucket add hyperbox https://github.com/daedlock/scoop-bucket
-scoop install hyperbox/hyperbox
-```
-
-Or by hand:
-
-1. Download `Hyperbox-<version>-windows-x86_64-Setup.exe` from the [releases page](https://github.com/daedlock/hyperbox/releases) (`windows-arm64` for an ARM PC, such as a Snapdragon laptop: beta, not yet tested on an ARM device).
-2. Open it. It installs Hyperbox for your user only (no administrator) and adds it to the Start menu and the desktop.
-3. Windows can say "Windows protected your PC": Hyperbox does not have a code signing certificate from a known publisher yet. Click **More info**, then **Run anyway**. This happens once.
-
-No install: download `Hyperbox-<version>-windows-x86_64-Portable.zip` (or `windows-arm64`), unzip it and start `Hyperbox.exe`.
-
-Windows 10 (version 1903) or later, x64; Windows 11 on ARM64 (beta).
-
-</details>
-
-<details>
-<summary><b>Build from source</b></summary>
-<br>
+Hyperchat has no installer yet. Build it from source:
 
 Rust 1.89 or later, Qt 6 (Quick, Multimedia), clang and [sccache](https://github.com/mozilla/sccache). On Arch Linux:
 
@@ -145,15 +87,11 @@ Rust 1.89 or later, Qt 6 (Quick, Multimedia), clang and [sccache](https://github
 sudo pacman -S --needed base-devel git clang rustup sqlite \
     qt6-base qt6-declarative qt6-shadertools qt6-svg qt6-multimedia
 rustup default stable && cargo install sccache --locked
-git clone https://github.com/daedlock/hyperbox.git && cd hyperbox
+git clone https://github.com/SilentNille/hyperchat.git && cd hyperchat
 cargo run --release -- --demo     # demo accounts first
 ```
 
-More: [launcher install](docs/install.md#install-a-source-build-for-your-user) · [dev setup](CONTRIBUTING.md)
-
-</details>
-
-<sub>Every step and every system: [install guide](docs/install.md).</sub>
+The build steps for macOS and Windows are in [docs/agents/macos.md](docs/agents/macos.md) and [docs/agents/windows.md](docs/agents/windows.md). The original installers (Linux, macOS, Windows) install Hyperbox, not Hyperchat.
 
 ## Features
 
@@ -179,6 +117,17 @@ More: [launcher install](docs/install.md#install-a-source-build-for-your-user) �
 ## Screenshots
 
 <table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/hyperchat-chat-dark.png#gh-dark-mode-only" alt="Chat mode: the chat list and an open chat, dark theme.">
+<img src="docs/images/hyperchat-chat-light.png#gh-light-mode-only" alt="Chat mode: the chat list and an open chat, light theme.">
+      <p align="center"><b>Chat mode.</b> Your mail as one list of people, with the reply box under each chat.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/images/hyperchat-merged-dark.png" alt="Chat mode: a chat with the recipient choice open in the reply box, dark theme.">
+      <p align="center"><b>Recipients.</b> Choose the address and the account before you send.</p>
+    </td>
+  </tr>
   <tr>
     <td width="50%">
       <img src="docs/images/dark-calendar.png#gh-dark-mode-only" alt="The calendar week view with events from three accounts.">
@@ -325,9 +274,15 @@ Hyperbox is free and open source, and it always will be. I build it alone, with 
 - **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **How it is made:** by one developer with Claude Code agents, from written rules ([CLAUDE.md](CLAUDE.md)) and [decision records](docs/adr/)
 
+## Credits
+
+Hyperchat is built on [Hyperbox](https://github.com/daedlock/hyperbox) by [Hossam Saraya](https://github.com/daedlock) and its contributors. All of the mail engine, the Rust core, the Qt interface, the sync, the security model and the design system come from Hyperbox. Hyperchat adds chat mode on top of it. Thank you to the Hyperbox author and community.
+
+Changes made in this fork are by Philip Niclas ([SilentNille](https://github.com/SilentNille)).
+
 ## License
 
-Hyperbox is free software under the [GNU General Public License v3.0 or later](LICENSE).
+Hyperchat, like Hyperbox, is free software under the [GNU General Public License v3.0 or later](LICENSE).
 
 The interface uses [Geist and Geist Mono](https://github.com/vercel/geist-font), and the logo uses [Space Grotesk](https://github.com/floriankarsten/space-grotesk), all under the SIL Open Font License 1.1. Company logos are [provided by Logo.dev](https://www.logo.dev).
 
