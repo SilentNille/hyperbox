@@ -79,6 +79,8 @@ pub struct MessageView {
     /// An unsent draft (the draft flag, or a message in Drafts): the reader marks it as a draft
     /// (artboard ThreadDraft).
     pub draft: bool,
+    /// A read receipt (docs/adr/0031): the pane of a chat leaves it out.
+    pub receipt: bool,
     /// The local draft that this message is the server copy of (`DraftMirror::key_in`): the
     /// reader shows that draft once, as its line or its open box, not as this card too.
     pub draft_key: Option<String>,
@@ -238,6 +240,7 @@ pub fn message_view(
         starred: meta.flags.starred,
         loading: body.missing,
         draft,
+        receipt: hyperbox_core::chats::read_receipt(meta),
         draft_key: meta
             .message_id
             .as_deref()

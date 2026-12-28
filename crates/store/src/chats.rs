@@ -1,52 +1,93 @@
 //! What the chats need of each Thread (docs/adr/0031). An app read on the store file, not part of
 //! the `Store` contract.
 
-use hyperbox_core::chats::{ChatThread, Opener};
+use hyperbox_core::chats::{ChatThread, Opener, read_receipt};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
     AccountId, Address, AttachmentInfo, FolderId, MessageMeta, ThreadId, ThreadRow,
 };
-use rusqlite::Row;
+use rusqlite::{Row, ToSql};
 
 use crate::codec::{Json, json};
 use crate::{Db, SqliteStore};
 
-/// A Thread is in a chat when one of its Messages is no draft and in neither Trash nor Spam. Its
-/// newest such Message gives the line and the time: an unsent answer or a deleted mail is not the
-/// last word of a chat. Its people come from its first Message that is no draft, also when that
-/// one was deleted: the Thread stays in its chat.
-const THREADS: &str = "SELECT t.id, t.account, n.date, t.unread, t.automated, n.snippet, n.sender,
-        m.sender, m.to_list, m.cc_list
+/// `hyperbox_core::chats::read_receipt` of the row `$m` of `messages`.
+macro_rules! receipt {
+    ($m:literal) => {
+        concat!(
+            "(",
+            $m,
+            ".automated = 1 AND instr(",
+            $m,
+            ".attachments, '\"mime_type\":\"message/disposition-notification\"') > 0
+             AND NOT EXISTS (SELECT 1 FROM json_each(",
+            $m,
+            ".attachments) a WHERE json_extract(a.value, '$.mime_type') NOT IN (
+                'message/disposition-notification', 'message/rfc822', 'message/global',
+                'message/global-headers', 'text/rfc822-headers')))"
+        )
+    };
+}
+
+/// A Thread is in a chat when one of its Messages is no draft, no read receipt and in neither
+/// Trash nor Spam. Its newest such Message gives the line and the time: an unsent answer or a
+/// deleted mail is not the last word of a chat. Its people come from its first Message that is no
+/// draft and no receipt, also when that one was deleted: the Thread stays in its chat.
+const THREADS: &str = concat!(
+    "SELECT t.id, t.account, n.date,
+        t.unread AND EXISTS (SELECT 1 FROM messages u
+            WHERE u.thread = t.id AND u.seen = 0 AND NOT ",
+    receipt!("u"),
+    "), t.automated, n.snippet, n.sender, m.sender, m.to_list, m.cc_list,
+        (SELECT count(*) FROM messages r WHERE r.thread = t.id AND ",
+    receipt!("r"),
+    ")
     FROM threads t JOIN messages m ON m.id = (
-        SELECT f.id FROM messages f WHERE f.thread = t.id AND f.draft = 0
-        ORDER BY f.date, f.id LIMIT 1)
+        SELECT f.id FROM messages f WHERE f.thread = t.id AND f.draft = 0 AND NOT ",
+    receipt!("f"),
+    " ORDER BY f.date, f.id LIMIT 1)
     JOIN messages n ON n.id = (
-        SELECT k.id FROM messages k WHERE k.thread = t.id AND k.draft = 0 AND NOT EXISTS (
+        SELECT k.id FROM messages k WHERE k.thread = t.id AND k.draft = 0 AND NOT ",
+    receipt!("k"),
+    " AND NOT EXISTS (
             SELECT 1 FROM message_folders mf JOIN folders d ON d.id = mf.folder
             WHERE mf.message = k.id AND d.role IN ('trash', 'spam'))
         ORDER BY k.date DESC, k.id DESC LIMIT 1)
-    WHERE t.account = ?";
+    WHERE "
+);
 
 impl SqliteStore {
     /// The Account's Threads that are in a chat.
     pub fn chat_threads(&self, account: AccountId) -> Result<Vec<ChatThread>> {
-        let mut stmt = self.conn.prepare_cached(THREADS).db()?;
-        stmt.query_map([account.0], chat_thread)
+        self.chat_threads_where("t.account = ?", account.0)
+    }
+
+    /// Those of these Threads that are in a chat, of any Account.
+    pub fn chat_threads_of(&self, threads: &[ThreadId]) -> Result<Vec<ChatThread>> {
+        self.chat_threads_where("t.id IN (SELECT value FROM json_each(?))", json(threads)?)
+    }
+
+    fn chat_threads_where(&self, filter: &str, value: impl ToSql) -> Result<Vec<ChatThread>> {
+        let sql = format!("{THREADS}{filter}");
+        let mut stmt = self.conn.prepare_cached(&sql).db()?;
+        stmt.query_map([value], chat_thread)
             .db()?
             .collect::<rusqlite::Result<_>>()
             .db()
     }
 
-    /// The first Message of each of these Threads that is not a draft.
+    /// The first Message of each of these Threads that is no draft and no read receipt.
     pub fn openers(&self, threads: &[ThreadId]) -> Result<Vec<Opener>> {
         let mut stmt = self
             .conn
-            .prepare_cached(
+            .prepare_cached(concat!(
                 "SELECT t.value, m.sender, m.date, m.snippet, m.attachments
                  FROM json_each(?) t JOIN messages m ON m.id = (
                      SELECT f.id FROM messages f WHERE f.thread = t.value AND f.draft = 0
-                     ORDER BY f.date, f.id LIMIT 1)",
-            )
+                     AND NOT ",
+                receipt!("f"),
+                " ORDER BY f.date, f.id LIMIT 1)",
+            ))
             .db()?;
         stmt.query_map([json(threads)?], |r| {
             Ok(Opener {
@@ -72,6 +113,7 @@ fn chat_thread(r: &Row) -> rusqlite::Result<ChatThread> {
         account: AccountId(r.get(1)?),
         date: r.get(2)?,
         unread: r.get(3)?,
+        receipts: r.get(10)?,
         automated: r.get(4)?,
         snippet: r.get(5)?,
         last_from: r.get::<_, Json<_>>(6)?.0,
@@ -88,7 +130,9 @@ pub fn chat_thread_in(
     messages: &[&MessageMeta],
     hidden: &[FolderId],
 ) -> Option<ChatThread> {
-    let shown = |m: &&MessageMeta| !m.flags.draft && !m.folders.iter().any(|f| hidden.contains(f));
+    let shown = |m: &&MessageMeta| {
+        !m.flags.draft && !read_receipt(m) && !m.folders.iter().any(|f| hidden.contains(f))
+    };
     let newest = messages
         .iter()
         .copied()
@@ -99,7 +143,8 @@ pub fn chat_thread_in(
         id: row.id,
         account: row.account,
         date: newest.date,
-        unread: row.unread,
+        unread: messages.iter().any(|m| !m.flags.seen && !read_receipt(m)),
+        receipts: messages.iter().filter(|m| read_receipt(m)).count() as u32,
         automated: row.automated,
         snippet: newest.snippet.clone(),
         last_from: newest.from.clone(),
@@ -111,7 +156,7 @@ pub fn chat_thread_in(
 fn first_of<'a>(messages: impl IntoIterator<Item = &'a MessageMeta>) -> Option<&'a MessageMeta> {
     messages
         .into_iter()
-        .filter(|m| !m.flags.draft)
+        .filter(|m| !m.flags.draft && !read_receipt(m))
         .min_by_key(|m| (m.date, m.id))
 }
 

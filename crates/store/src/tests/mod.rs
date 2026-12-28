@@ -10,6 +10,7 @@ mod calendar;
 mod chats;
 mod contacts;
 mod files;
+mod receipts;
 mod search;
 mod store;
 mod threading;

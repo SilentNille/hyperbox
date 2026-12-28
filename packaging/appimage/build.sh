@@ -2,7 +2,7 @@
 # The one Linux build of a release, for the architecture of this machine (x86_64 or aarch64): one
 # cargo build, one AppDir, and from that AppDir (docs/adr/0017):
 #   dist/hyperbox-<version>-<arch>.tar.gz   the AppDir in opt/hyperbox, for the AUR package
-#   dist/appimage/                          Hyperbox-<version>-linux-<arch>.AppImage, its Velopack update
+#   dist/appimage/                          HyperboxChat-<version>-linux-<arch>.AppImage, its Velopack update
 #                                           packages and feed (made by vpk)
 # Runs in the image of the Dockerfile next to this file (packaging/appimage/docker.sh starts it on
 # a developer machine; the release workflow in CI).
@@ -25,6 +25,12 @@ target=${CARGO_TARGET_DIR:-target}
 # builds). sccache hashes every file a crate reads, also the sign-in clients that
 # crates/auth/build.rs writes, so a changed value compiles again.
 export CARGO_BUILD_RUSTC_WRAPPER=${CARGO_BUILD_RUSTC_WRAPPER:-}
+# This fork's package is the profile `Chat` and never updates itself (crates/core/build.rs,
+# crates/app/src/install.rs). Its own names keep it apart from an installed Hyperbox.
+export HYPERBOX_PROFILE=Chat HYPERBOX_DISABLE_AUTOUPDATE=1
+upstream_id=email.hyperbox.Hyperbox
+app_id=$upstream_id.Chat
+pack_id=HyperboxChat
 cargo build --release --locked -p hyperbox --bin hyperbox
 # The binary with its line tables, for the release workflow's symbol upload (docs/adr/0026); the
 # AppDir's copy is stripped. Its build ID ties a crash's frames to it.
@@ -33,13 +39,21 @@ cp "$target/release/hyperbox" "${OUT:-dist}/symbols/"
 
 data=crates/desktop/data
 install -Dm755 "$target/release/hyperbox" "$appdir/usr/bin/hyperbox"
-install -Dm644 "$data/email.hyperbox.Hyperbox.desktop" "$appdir/usr/share/applications/email.hyperbox.Hyperbox.desktop"
+install -d "$appdir/usr/share/applications"
+sed -e "s/$upstream_id/$app_id/" -e 's/^Name=Hyperbox$/Name=Hyperbox (Chat)/' \
+  -e 's|x-scheme-handler/hyperbox;|x-scheme-handler/hyperbox-chat;|' \
+  "$data/$upstream_id.desktop" > "$appdir/usr/share/applications/$app_id.desktop"
 mkdir -p "$appdir/usr/share/icons"
 cp -r "$data/icons/hicolor" "$appdir/usr/share/icons/"
+# The app's launcher entry names its icon after the app ID; the tray and the notifications use the
+# original's name (ICON_NAME in crates/desktop).
+find "$appdir/usr/share/icons" -name "$upstream_id*" | while read -r icon; do
+  cp "$icon" "${icon/$upstream_id/$app_id}"
+done
 # The AppStream entry with this build's release, for software centers and package managers.
 install -d "$appdir/usr/share/metainfo"
-sed "s|<releases>|&\n    <release version=\"$version\" date=\"$(date -u +%F)\"/>|" \
-  "$data/email.hyperbox.Hyperbox.metainfo.xml" > "$appdir/usr/share/metainfo/email.hyperbox.Hyperbox.metainfo.xml"
+sed -e "s|<releases>|&\n    <release version=\"$version\" date=\"$(date -u +%F)\"/>|" -e "s/$upstream_id/$app_id/" \
+  "$data/$upstream_id.metainfo.xml" > "$appdir/usr/share/metainfo/$app_id.metainfo.xml"
 install -Dm644 LICENSE "$appdir/usr/share/licenses/hyperbox/LICENSE"
 
 # The QML is compiled into the binary; the plugin reads the sources to find the Qt modules they
@@ -49,7 +63,7 @@ export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
 export EXTRA_QT_MODULES="waylandclient"
 linuxdeploy --appdir "$appdir" \
   --executable "$appdir/usr/bin/hyperbox" \
-  --desktop-file "$appdir/usr/share/applications/email.hyperbox.Hyperbox.desktop" \
+  --desktop-file "$appdir/usr/share/applications/$app_id.desktop" \
   --plugin qt
 
 # Qt's Wayland platform loads these plugin folders by name; linuxdeploy-plugin-qt does not deploy
@@ -70,7 +84,7 @@ tar -C "$(dirname "$appdir")" --transform "s,^$(basename "$appdir"),opt/hyperbox
 echo "built $tarball"
 
 # vpk adds its updater (usr/bin/UpdateNix) and the version file (usr/bin/sq.version), then makes
-# Hyperbox-linux-<arch>.AppImage (renamed below), the full package, a delta from the last release when that
+# <pack ID>-linux-<arch>.AppImage (renamed below), the full package, a delta from the last release when that
 # release's full package is in the folder, and the feed releases.linux-<arch>.json. Each
 # architecture is its own channel, so an AppImage only gets packages of its own architecture.
 # The pack ID and the channels name the packages and the updater's folders: never change them.
@@ -80,20 +94,20 @@ echo "built $tarball"
 #   launcher entry of their own ("Hyperbox (1)"): the app writes its own, with the app ID that D-Bus
 #   activation needs (crates/app/src/appimage.rs).
 # - The others tell AppImage managers (AppManager) which version this is and where the next one is.
-repo=daedlock/hyperbox
+repo=SilentNille/hyperbox
 sed -i "/^\[Desktop Entry\]\$/a \\
 X-AppImage-Integrate=false\\
-X-AppImage-Name=Hyperbox\\
+X-AppImage-Name=$pack_id\\
 X-AppImage-Version=$version\\
 X-AppImage-Arch=$arch\\
 X-AppImage-Homepage=https://github.com/$repo\\
 X-AppImage-UpdateURL=https://github.com/$repo" \
-  "$appdir/usr/share/applications/email.hyperbox.Hyperbox.desktop"
+  "$appdir/usr/share/applications/$app_id.desktop"
 # The same for AppImageUpdate: the newest release's .zsync file, which the release workflow makes.
 # These tools and Velopack do not meet: both put a whole AppImage at the same path, and Velopack
 # installs only a version newer than the one that runs.
 packaging/appimage/update-info.py \
-  "gh-releases-zsync|${repo/\//|}|latest|Hyperbox-*-linux-$arch.AppImage.zsync" \
+  "gh-releases-zsync|${repo/\//|}|latest|$pack_id-*-linux-$arch.AppImage.zsync" \
   /opt/vpk/.store/vpk/*/vpk/*/vendor/appimagekit-runtime-"$arch"
 releases="$out/appimage"
 channel="linux-$arch"
@@ -102,9 +116,9 @@ if [ -n "${PREVIOUS_RELEASES:-}" ]; then
   vpk download github --repoUrl "$PREVIOUS_RELEASES" --channel "$channel" --outputDir "$releases" \
     || echo "no earlier release in $PREVIOUS_RELEASES: no delta package"
 fi
-vpk pack --yes --skip-updates --packId Hyperbox --packTitle Hyperbox --packVersion "$version" \
+vpk pack --yes --skip-updates --packId "$pack_id" --packTitle "Hyperbox (Chat)" --packVersion "$version" \
   --channel "$channel" --packDir "$appdir" --mainExe hyperbox --outputDir "$releases"
 # Every file people download names its version (owner, 2026-12-05). vpk names the AppImage
 # without it, and no feed or package refers to that name.
-mv "$releases/Hyperbox-$channel.AppImage" "$releases/Hyperbox-$version-$channel.AppImage"
+mv "$releases/$pack_id-$channel.AppImage" "$releases/$pack_id-$version-$channel.AppImage"
 echo "built $releases"

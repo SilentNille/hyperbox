@@ -10,7 +10,7 @@ import "../../../ui/tests/support"
 //   hb capture crates/app/tests/capture/ChatsApp.qml <dir>/chat-dark-classic-1440x900.png 1440 900 dark
 // With HYPERBOX_DEMO_LONG_CHAT=1 the chat with Lina has more than 100 threads, and there is a
 // group of four people.
-// States: list (no chat chosen), chat (one open), group, thread (a thread of it open), below (one
+// States: list (no chat chosen), chat (one open), flat (flat rows, compact), group, thread (a thread of it open), below (one
 // under the messages), full (one in full view), up (older messages), machine (an automated sender's
 // chat), entry (the pointer on a message), keys (a message chosen with the arrows), opening (the
 // messages load), empty, offline, hover, pressed, focus, automated (the section open), account (one
@@ -20,7 +20,8 @@ import "../../../ui/tests/support"
 // (the chat has other people now), sent (the undo window), after (no undo
 // window; HYPERBOX_DEMO_STATE=send-offline or send-reject: what comes of it). With
 // HYPERBOX_DEMO_STATE=send-copy, names that hide an address: disguise (one person), twins (two people
-// with one name), twinsopen (all of them open), twinsreply (the reply to both).
+// with one name), twinsopen (all of them open), twinsreply (the reply to both). merged (two addresses
+// in one chat, with the choice of the address open). event (a new event with a group).
 Item {
     id: test
     readonly property bool busy: true
@@ -40,6 +41,9 @@ Item {
         look.setValue("layout", parts[3])
         look.setValue("readingPane", state === "below" ? "bottom" : "right")
         look.setValue("mailView", "chat")
+        look.setValue("chatStyle", state === "flat" ? "flat" : "bubbles")
+        look.setValue("chatMerges", state === "merged" ? JSON.stringify({ '[1,"sam@example.com"]': [["lina.haddad@example.com", "karim.mansour@example.org"]] }) : undefined)
+        look.setValue("chatSpacing", state === "flat" ? "compact" : "comfortable")
         place.setValue("lastChat", "")
         place.setValue("lastMailbox", undefined)
         place.setValue("fullView", false)
@@ -86,8 +90,10 @@ Item {
     function part(chats, total = chats.length) { return { total, unread: 4, chats } }
     function open() {
         const none = part([])
-        if (["chat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus",
+        if (["chat", "flat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus",
              "box", "write", "tall", "crowd", "everyone", "changed", "sent", "after"].includes(state)) click(row("Lina"))
+        else if (state === "merged") shell.openChat("1/p/karim.mansour@example.org")
+        else if (state === "event") shell.openChat(chats.sections.groups.chats[0].key)
         else if (state === "group" || state === "both") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
         else if (state === "account") shell.chooseAccount(1)
@@ -116,6 +122,7 @@ Item {
         if (state === "box") return
         if (state !== "changed") box.textArea.text = state === "tall" ? Array.from({ length: 40 }, (_, i) => "Line " + (i + 1) + " of a long mail.").join("\n") : note
         box.focusText()
+        if (state === "merged") find(box, c => c.objectName === "chatTo").clicked()
         if (state === "everyone" || state === "twinsopen") box.allPeople = true
         if (state === "sent" || state === "after") box.send()
     }
@@ -174,11 +181,12 @@ Item {
                   else if (test.state === "focus") {
                       test.chats.focusCurrent()
                       input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
-                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after", "disguise", "twins", "twinsopen"].includes(test.state)) test.write()
+                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after", "disguise", "twins", "twinsopen", "merged"].includes(test.state)) test.write()
                   else if (test.state === "twinsreply") {
                       test.shell.chatPane.threadOpened(0)
                       Qt.callLater(() => test.shell.compose.reply(true))
                   }
+                  else if (test.state === "event") test.click(test.find(test.shell.chatPane, c => c.objectName === "chatEvent"))
                   else if (test.state === "many") test.chats.listView.contentY = 3300
               } },
             { what: "at rest", until: () => test.rested(test.pause), then: () => {

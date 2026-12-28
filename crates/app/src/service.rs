@@ -31,14 +31,14 @@ use hyperbox_backends::Backends;
 use hyperbox_core::archive;
 use hyperbox_core::contract::model::{
     Account, AccountId, CalendarBackend, CredentialRef, MailBackend, MailSemantics, ProfileId,
-    ServiceConfig, SubmitBackend, Timestamp,
+    ServiceConfig, SubmitBackend, ThreadId, Timestamp,
 };
 use hyperbox_core::contract::session::Session;
 use hyperbox_core::contract::store::Store;
 use hyperbox_core::contract::{Error, Result};
 use hyperbox_demo::{DEMO_NOW, DemoSource, demo_accounts};
 use hyperbox_imap::ImapSettings;
-use hyperbox_store::SqliteStore;
+use hyperbox_store::{ChangedThreads, SqliteStore};
 use hyperbox_sync::{DEFAULT_POLL, DEFAULT_UNDO_WINDOW, Engine};
 use tokio::runtime::Runtime;
 
@@ -119,6 +119,8 @@ pub struct Service {
     pub trashed: trashed::Trashed,
     /// The app's read connections (real mode); `None` in the demo, whose store is in memory.
     reads: Option<Arc<Reads>>,
+    /// The Threads that the engine's connection wrote (real mode).
+    changed: Option<ChangedThreads>,
     accounts: tokio::sync::watch::Sender<HashMap<AccountId, Account>>,
     account_changes: tokio::sync::Mutex<()>,
     /// The keyring, for real Accounts; `None` in demo mode.
@@ -306,6 +308,7 @@ impl Service {
             changes: Default::default(),
             trashed: Default::default(),
             reads: parts.reads,
+            changed: parts.changed,
             accounts: tokio::sync::watch::Sender::new(parts.accounts),
             account_changes: Default::default(),
             secrets: parts.secrets,
@@ -359,6 +362,7 @@ impl Service {
         Ok(Parts {
             engine,
             reads: None,
+            changed: None,
             accounts,
             secrets: None,
             backends: Backends::new(None, None),
@@ -393,6 +397,7 @@ impl Service {
             private::private_database(db).map_err(|e| storage(db, e))?;
         }
         let store = SqliteStore::open(&path)?;
+        let changed = Some(store.changed_threads()?);
         let engine = Engine::open(Box::new(store), queue, DEFAULT_UNDO_WINDOW).await?;
         let saved = engine.read(|store| store.accounts()).await?;
         let mut backends = Backends::new(Some(Arc::clone(&secrets)), google);
@@ -420,6 +425,7 @@ impl Service {
         Ok(Parts {
             engine,
             reads,
+            changed,
             accounts,
             secrets: Some(secrets),
             backends,
@@ -948,6 +954,15 @@ impl Service {
         Some(Arc::clone(reads).call(move |store| f(store)).await)
     }
 
+    /// The Threads written since the last call. `None` when the caller must read all: the first
+    /// time, after a very large change, and always in the demo. It waits for the engine's writes
+    /// in flight, so what it names is in the file.
+    pub(crate) async fn written_threads(&self) -> Option<Vec<ThreadId>> {
+        let changed = self.changed.clone()?;
+        let taken = self.engine.read(move |_| Ok(changed.take())).await;
+        Some(taken.ok()??.into_iter().collect())
+    }
+
     /// Calendar reads (range layout, the editor draft) on the read pool: never behind a write.
     pub(crate) async fn calendar_read<R: Send + 'static>(
         &self,
@@ -1193,6 +1208,7 @@ impl Reads {
 struct Parts {
     engine: Engine,
     reads: Option<Arc<Reads>>,
+    changed: Option<ChangedThreads>,
     accounts: HashMap<AccountId, Account>,
     secrets: Option<Arc<dyn Secrets>>,
     backends: Backends,
@@ -1294,6 +1310,18 @@ pub(crate) mod tests {
             &settings,
             None,
         )
+    }
+
+    /// An Account that syncs with `session`, as after its setup.
+    pub(crate) async fn add_synced(s: &Service, account: Account, session: Session) -> AccountId {
+        let id = s.engine.add_account(account.clone()).await.unwrap();
+        s.accounts.send_modify(|map| {
+            map.insert(id, Account { id, ..account });
+        });
+        s.engine
+            .start(id, session, Duration::from_secs(3600))
+            .unwrap();
+        id
     }
 
     /// The read connections keep their page cache budgets: the list the store's default, the
@@ -1580,6 +1608,7 @@ pub(crate) mod tests {
             changes: Default::default(),
             trashed: Default::default(),
             reads: parts.reads,
+            changed: parts.changed,
             accounts: tokio::sync::watch::Sender::new(parts.accounts),
             account_changes: Default::default(),
             secrets: parts.secrets,

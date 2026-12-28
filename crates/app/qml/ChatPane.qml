@@ -45,6 +45,15 @@ Item {
     property Component photoResolver: null
     // By thread: a reply on its way ({ status }).
     property var sendRows: ({})
+    // The mails of this chat on their way (ChatSends.shown), under the messages. `shownSends`
+    // follows with the messages held in their places.
+    property var sends: []
+    property var shownSends: []
+    onSendsChanged: {
+        if (JSON.stringify(sends) === JSON.stringify(shownSends)) return
+        hold()
+        shownSends = sends
+    }
     readonly property alias listView: rows
     // What sits under the messages: the box that sends to the chat.
     property alias footer: footerSlot.data
@@ -54,10 +63,35 @@ Item {
     signal cursorRequested(int index)
     signal backClicked()
     signal searchRequested()
+    signal readAllRequested()
+    signal eventRequested()
+    signal mergeRequested()
+    signal separateRequested()
     signal nearEnd()
     signal menuRequested(real thread, Item anchor, real x, real y, bool keyboard)
 
     readonly property bool group: (chat?.people.length ?? 0) > 1
+    // The chat can share its place with another one, or it has the mail of more than one address.
+    property bool mergeable: false
+    readonly property bool merged: (chat?.keys?.length ?? 0) > 0
+    readonly property alias menu: menu
+
+    // Settings › Appearance: rows in place of bubbles, all from the left, and less space.
+    property bool flat: false
+    property bool compact: false
+    // Who writes from this chat ({ name, address }), for the face of a mail on its way.
+    property var writer: null
+    onFlatChanged: hold()
+    onCompactChanged: hold()
+    readonly property int faceSize: compact ? 28 : 36
+    readonly property int entryMargin: compact ? 2 : 6
+    readonly property int entrySpacing: compact ? 1 : 4
+    readonly property int sidePadding: flat ? 0 : compact ? 12 : 14
+    readonly property int topPadding: flat ? 0 : compact ? 6 : 10
+    readonly property int bottomPadding: flat ? 0 : compact ? 7 : 11
+    // The free part of a row that shows the two sides, and the widest bubble.
+    readonly property real sideRoom: flat ? 0 : Math.min(96, rows.width * 0.12)
+    readonly property real widest: flat ? Number.POSITIVE_INFINITY : 620
 
     Rectangle {
         anchors.fill: parent
@@ -68,6 +102,22 @@ Item {
             vertical: true
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
         }
+    }
+
+    // The line before the first message of a day.
+    component DayLine: RowLayout {
+        property alias text: dayName.text
+        readonly property real lineHeight: dayName.implicitHeight
+        height: lineHeight
+        spacing: 12
+        Separator { Layout.fillWidth: true }
+        Label {
+            id: dayName
+            objectName: "chatDayName"
+            style: Theme.text.labelSm
+            color: Theme.fgSubtle
+        }
+        Separator { Layout.fillWidth: true }
     }
 
     // A person's photo, else the initials.
@@ -166,9 +216,31 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         wrapMode: Text.WrapAnywhere
-                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? ""
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.addresses?.map(w => w.email).join(", ")
+                            || (root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }
+            }
+            IconButton {
+                objectName: "chatReadAll"
+                visible: (root.chat?.unread ?? 0) > 0
+                size: "sm"
+                icon.name: "mark-read"
+                text: qsTr("Mark all as read")
+                onClicked: {
+                    root.readAllRequested()
+                    // The button goes, and the keys with it.
+                    root.focusMessages(Qt.MouseFocusReason)
+                }
+            }
+            IconButton {
+                objectName: "chatEvent"
+                // Somebody who reads mail can be a guest.
+                visible: root.chat !== null && root.chat.section !== "automated" && !root.chat.closed
+                size: "sm"
+                icon.name: "calendar"
+                text: qsTr("New event with this chat")
+                onClicked: root.eventRequested()
             }
             IconButton {
                 objectName: "chatSearch"
@@ -177,6 +249,34 @@ Item {
                 text: qsTr("Search mail")
                 kbd: Keymap.hint("workspace.search")
                 onClicked: root.searchRequested()
+            }
+            IconButton {
+                id: more
+                objectName: "chatMore"
+                visible: root.mergeable || root.merged
+                size: "sm"
+                icon.name: "more"
+                text: qsTr("More")
+                onClicked: visualFocus ? menu.popupFromKeyboard(more) : menu.popup(more, more.width - menu.width, more.height + Theme.space1)
+                Menu {
+                    id: menu
+                    objectName: "chatMenu"
+                    MenuItem {
+                        objectName: "chatMergeWith"
+                        enabled: root.mergeable
+                        icon.name: "link"
+                        text: qsTr("Merge with…")
+                        onTriggered: root.mergeRequested()
+                    }
+                    MenuItem {
+                        objectName: "chatSeparate"
+                        enabled: root.merged
+                        reason: qsTr("This chat has one address.")
+                        icon.name: "unlink"
+                        text: qsTr("Separate")
+                        onTriggered: root.separateRequested()
+                    }
+                }
             }
         }
         Banner {
@@ -260,11 +360,13 @@ Item {
                     }
                     placedHeight = height
                     contentY = edge - height
-                    if (chosen && !back) Qt.callLater(showChosen, from)
+                    if (chosen && !back) Qt.callLater(showChosen, from, edge)
                 }
-                function showChosen(from) {
+                function showChosen(from, at) {
+                    // Another width placed the messages anew since then: `from` is no place of theirs.
+                    const same = Math.abs(edge - at) < 1
                     root.reveal(currentIndex)
-                    moved = from !== edge ? { from, to: edge } : null
+                    moved = same && from !== edge ? { from, to: edge } : null
                 }
                 onActiveFocusChanged: {
                     keyed = activeFocus && !quiet
@@ -287,8 +389,38 @@ Item {
                 T.ScrollBar.vertical: ScrollBar {}
 
                 // The list does not use its own margins from the bottom up.
-                readonly property int foot: 12
-                header: Item { height: rows.foot }
+                readonly property real foot: headerItem?.height ?? 0
+                // The end: the mails on their way, as the messages they become.
+                header: Item {
+                    width: rows.width
+                    // The pill sits over the end, with Undo or with why the mail waits: the mail stands above it.
+                    readonly property bool pill: root.shownSends.some(m => m.status !== "sent")
+                    height: 12 + (pill ? 56 : 0) + (root.shownSends.length ? sent.implicitHeight : 0)
+                    function settle() {
+                        for (let i = 0; i < 3; ++i) {
+                            for (const mail of sent.children) if (mail.settle) mail.settle()
+                            sent.ensurePolished()
+                        }
+                    }
+                    ColumnLayout {
+                        id: sent
+                        visible: root.shownSends.length > 0
+                        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 20 }
+                        spacing: 0
+                        DayLine {
+                            readonly property real date: root.shownSends[0]?.date ?? 0
+                            visible: root.dayOf(root.dateAt(0, root.changes)) !== root.dayOf(date)
+                            Layout.fillWidth: true
+                            Layout.topMargin: 14
+                            Layout.bottomMargin: 6
+                            text: root.dayName(date)
+                        }
+                        Repeater {
+                            model: root.shownSends
+                            SentMail {}
+                        }
+                    }
+                }
                 // The top: the older page, or that there is none.
                 footer: Item {
                     width: rows.width
@@ -315,6 +447,7 @@ Item {
                     readonly property real threadId: model.threadId ?? -1
                     property bool pooled: false
                     readonly property bool own: model.openerOwn ?? false
+                    readonly property bool atRight: own && !root.flat
                     readonly property bool current: ListView.isCurrentItem
                     readonly property bool unread: model.unread ?? false
                     readonly property int replies: Math.max(0, (model.count ?? 1) - 1)
@@ -325,7 +458,7 @@ Item {
                     readonly property bool newDay: root.dayOf(root.dateAt(index + 1, root.changes)) !== root.dayOf(model.date ?? 0)
                     function askMenu(x, y, keyboard) { root.menuRequested(model.threadId, bubble, x, y, keyboard) }
                     width: ListView.view.width
-                    height: column.implicitHeight + (newDay ? day.implicitHeight + 20 : 0)
+                    height: column.implicitHeight + (newDay ? day.lineHeight + 20 : 0)
                     // The height is right before the list places the entry: else the entries on
                     // screen move when one of them gets its lines.
                     function settle() {
@@ -344,21 +477,12 @@ Item {
                         settle()
                     }
 
-                    RowLayout {
+                    DayLine {
+                        id: day
                         objectName: "chatDay"
                         visible: entry.newDay
                         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 20; topMargin: 14 }
-                        height: day.implicitHeight
-                        spacing: 12
-                        Separator { Layout.fillWidth: true }
-                        Label {
-                            id: day
-                            objectName: "chatDayName"
-                            style: Theme.text.labelSm
-                            color: Theme.fgSubtle
-                            text: root.dayName(entry.model.date ?? 0)
-                        }
-                        Separator { Layout.fillWidth: true }
+                        text: root.dayName(entry.model.date ?? 0)
                     }
                     ColumnLayout {
                         id: column
@@ -368,14 +492,14 @@ Item {
                         RowLayout {
                             id: line
                             Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            Layout.bottomMargin: 6
-                            layoutDirection: entry.own ? Qt.RightToLeft : Qt.LeftToRight
+                            Layout.topMargin: root.entryMargin
+                            Layout.bottomMargin: root.entryMargin
+                            layoutDirection: entry.atRight ? Qt.RightToLeft : Qt.LeftToRight
                             spacing: 10
                             Face {
-                                visible: !entry.own
+                                visible: !entry.atRight
                                 Layout.alignment: Qt.AlignTop
-                                size: 36
+                                size: root.faceSize
                                 name: entry.model.openerFrom ?? ""
                                 accountId: entry.model.accountId ?? -1
                                 email: entry.model.openerEmail ?? ""
@@ -383,14 +507,14 @@ Item {
                             ColumnLayout {
                                 id: message
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), 620)
+                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), root.widest)
                                 // A part of the row stays free, so the two sides show.
-                                Layout.leftMargin: entry.own ? Math.min(96, rows.width * 0.12) : 0
-                                Layout.rightMargin: entry.own ? 0 : Math.min(96, rows.width * 0.12)
-                                spacing: 4
+                                Layout.leftMargin: entry.atRight ? root.sideRoom : 0
+                                Layout.rightMargin: entry.atRight ? 0 : root.sideRoom
+                                spacing: root.entrySpacing
                                 RowLayout {
                                     id: meta
-                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
+                                    Layout.alignment: entry.atRight ? Qt.AlignRight : Qt.AlignLeft
                                     Layout.fillWidth: true
                                     Layout.maximumWidth: Math.ceil(implicitWidth)
                                     spacing: 6
@@ -421,14 +545,19 @@ Item {
                                     id: bubble
                                     objectName: "chatEntry"
                                     Layout.fillWidth: true
-                                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
+                                    Layout.maximumWidth: root.flat ? root.widest : Math.ceil(implicitWidth)
+                                    Layout.alignment: entry.atRight ? Qt.AlignRight : Qt.AlignLeft
                                     hoverEnabled: true
                                     focusPolicy: Qt.NoFocus
-                                    leftPadding: 14
-                                    rightPadding: 14
-                                    topPadding: 10
-                                    bottomPadding: 11
+                                    leftPadding: root.sidePadding
+                                    rightPadding: root.sidePadding
+                                    topPadding: root.topPadding
+                                    bottomPadding: root.bottomPadding
+                                    // The ground of a flat row reaches past its text, which starts under the name.
+                                    leftInset: root.flat ? -8 : 0
+                                    rightInset: leftInset
+                                    topInset: root.flat ? -root.entrySpacing : 0
+                                    bottomInset: root.flat ? -root.entryMargin : 0
                                     implicitWidth: implicitContentWidth + leftPadding + rightPadding
                                     implicitHeight: implicitContentHeight + topPadding + bottomPadding
                                     Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", entry.subject,
@@ -439,9 +568,10 @@ Item {
                                     }
                                     background: Rectangle {
                                         radius: Theme.radiusLg
-                                        color: bubble.down ? Theme.surfaceCardPressed : bubble.hovered ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
+                                        color: root.flat ? (bubble.down ? Theme.surfacePressed : bubble.hovered ? Theme.surfaceHover : "transparent")
+                                            : bubble.down ? Theme.surfaceCardPressed : bubble.hovered ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
                                         border.width: 1
-                                        border.color: entry.current ? Theme.accent : entry.own ? "transparent" : Theme.line
+                                        border.color: entry.current ? Theme.accent : entry.own || root.flat ? "transparent" : Theme.line
                                         FocusRing {
                                             visible: rows.activeFocus && rows.keyed && entry.current
                                             radius: parent.radius
@@ -449,7 +579,7 @@ Item {
                                     }
                                     contentItem: ColumnLayout {
                                         id: body
-                                        spacing: 4
+                                        spacing: root.compact ? 2 : 4
                                         Label {
                                             objectName: "chatSubject"
                                             Layout.fillWidth: true
@@ -502,6 +632,7 @@ Item {
                                             id: replyLine
                                             visible: entry.replies > 0 || entry.send !== null
                                             Layout.fillWidth: true
+                                            Layout.maximumWidth: root.flat ? Math.ceil(implicitWidth) : Number.POSITIVE_INFINITY
                                             Layout.topMargin: 4
                                             spacing: 6
                                             Icon { name: "reply"; size: 14; color: Theme.accent }
@@ -533,7 +664,7 @@ Item {
                                     }
                                 }
                             }
-                            Item { Layout.fillWidth: true }
+                            Item { visible: !root.flat; Layout.fillWidth: true }
                         }
                     }
                 }
@@ -578,8 +709,9 @@ Item {
                         required property int index
                         Layout.preferredWidth: Math.min(360, rows.width * 0.6)
                         Layout.maximumWidth: Layout.preferredWidth
-                        Layout.leftMargin: index === 2 ? 0 : 46
-                        Layout.alignment: index === 2 ? Qt.AlignRight : Qt.AlignLeft
+                        readonly property bool atRight: index === 2 && !root.flat
+                        Layout.leftMargin: atRight ? 0 : root.faceSize + 10
+                        Layout.alignment: atRight ? Qt.AlignRight : Qt.AlignLeft
                         label: qsTr("Loading messages")
                         pending: root.loading && rows.count === 0
                         lines: modelData
@@ -600,6 +732,97 @@ Item {
             Layout.fillWidth: true
             implicitHeight: childrenRect.height
         }
+    }
+
+    // A mail on its way ({ subject, text, date, status }): the look of an own message, with how far
+    // it is beside its time.
+    component SentMail: RowLayout {
+        id: mail
+        required property var modelData
+        readonly property bool failed: modelData.status === "notSent"
+        function settle() {
+            words.ensurePolished()
+            told.ensurePolished()
+            ensurePolished()
+        }
+        objectName: "chatSent"
+        Layout.fillWidth: true
+        Layout.topMargin: root.entryMargin
+        Layout.bottomMargin: root.entryMargin
+        layoutDirection: root.flat ? Qt.LeftToRight : Qt.RightToLeft
+        spacing: 10
+        Face {
+            visible: root.flat
+            Layout.alignment: Qt.AlignTop
+            size: root.faceSize
+            name: root.writer?.name || (root.writer?.address ?? "")
+            accountId: root.chat?.account ?? -1
+            email: root.writer?.address ?? ""
+        }
+        ColumnLayout {
+            id: told
+            Layout.fillWidth: true
+            Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(about.implicitWidth), Math.ceil(paper.implicitWidth)), root.widest)
+            Layout.leftMargin: root.sideRoom
+            spacing: root.entrySpacing
+            RowLayout {
+                id: about
+                Layout.alignment: root.flat ? Qt.AlignLeft : Qt.AlignRight
+                spacing: 6
+                Label { style: Theme.text.heading; text: qsTr("You") }
+                Label {
+                    style: Theme.text.caption
+                    color: Theme.fgSubtle
+                    text: root.timeOf(mail.modelData.date, mail.modelData.date)
+                }
+                Icon {
+                    name: ({ sending: "send", sent: "check", notSent: "alert" })[mail.modelData.status] ?? "clock"
+                    size: 12
+                    color: mail.failed ? Theme.danger : Theme.fgSubtle
+                }
+                Label {
+                    objectName: "chatSentState"
+                    style: Theme.text.caption
+                    color: mail.failed ? Theme.danger : Theme.fgSubtle
+                    text: root.sendText(mail.modelData)
+                }
+            }
+            Rectangle {
+                id: paper
+                Layout.fillWidth: true
+                Layout.maximumWidth: root.flat ? root.widest : Math.ceil(implicitWidth)
+                Layout.alignment: root.flat ? Qt.AlignLeft : Qt.AlignRight
+                implicitWidth: words.implicitWidth + 2 * root.sidePadding
+                implicitHeight: words.implicitHeight + root.topPadding + root.bottomPadding
+                radius: Theme.radiusLg
+                color: root.flat ? "transparent" : Theme.accentSoft
+                Accessible.role: Accessible.StaticText
+                Accessible.name: [root.sendText(mail.modelData), mail.modelData.subject, mail.modelData.text].join(", ")
+                ColumnLayout {
+                    id: words
+                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: root.sidePadding; rightMargin: root.sidePadding; topMargin: root.topPadding }
+                    spacing: root.compact ? 2 : 4
+                    Label {
+                        objectName: "chatSentSubject"
+                        Layout.fillWidth: true
+                        style: Theme.text.heading
+                        font.weight: 600
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        text: mail.modelData.subject
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        style: Theme.text.body
+                        color: Theme.fgMuted
+                        wrapMode: Text.Wrap
+                        text: root.preview(mail.modelData.text)
+                    }
+                }
+            }
+        }
+        Item { visible: !root.flat; Layout.fillWidth: true }
     }
 
     // A file's name, in a message.
@@ -662,6 +885,13 @@ Item {
         rows.positionViewAtBeginning()
     }
 
+    // The person sent a mail: it shows, wherever the messages were.
+    function showSent() {
+        scroller.halt()
+        hold()
+        held.newest = true
+    }
+
     // Counts the changes of the rows: the entry above an entry can be another one then.
     property int changes: 0
     Connections {
@@ -697,6 +927,7 @@ Item {
         held = null
         if (!was || rows.count === 0) return
         // The entries get their new rows first, then the day lines and the heights that follow.
+        rows.headerItem?.settle()
         rows.forceLayout()
         for (const entry of entries()) entry.settle()
         rows.forceLayout()
@@ -743,6 +974,6 @@ Item {
     // The store keeps the first 200 characters (MessageMeta.snippet): a longer text ends in a whole word.
     function preview(text) { return text.length < 200 ? text : text.replace(/\s+\S*$/, "") + "…" }
     function sendText(send) {
-        return ({ countdown: qsTr("Sending soon"), sending: qsTr("Sending…"), queued: qsTr("Queued"), notSent: qsTr("Not sent") })[send.status] ?? ""
+        return ({ countdown: qsTr("Sending soon"), sending: qsTr("Sending…"), queued: qsTr("Queued"), notSent: qsTr("Not sent"), sent: qsTr("Sent") })[send.status] ?? ""
     }
 }

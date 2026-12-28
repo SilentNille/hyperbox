@@ -7,6 +7,7 @@ pub mod calendar_conflicts;
 mod calendar_items;
 pub mod calendar_queue;
 mod calendar_series;
+mod changed;
 mod chats;
 mod codec;
 mod contacts;
@@ -17,6 +18,7 @@ mod search;
 mod text;
 mod threading;
 
+pub use changed::ChangedThreads;
 pub use chats::{chat_thread_in, opener_in};
 pub use contacts::{Correspondent, correspondents_in};
 /// The newest schema of the mail database that this build reads and writes.
@@ -36,8 +38,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hyperbox_core::contract::model::{
-    Account, AccountId, AttachmentInfo, Flags, Folder, FolderId, MailBackend, MessageBody,
-    MessageId, MessageMeta, ServiceConfig, ThreadId, ThreadRow, Timestamp,
+    Account, AccountId, AttachmentInfo, Flags, Folder, FolderId, FolderRole, MailBackend,
+    MessageBody, MessageId, MessageMeta, ServiceConfig, ThreadId, ThreadRow, Timestamp,
 };
 use hyperbox_core::contract::query::Query;
 use hyperbox_core::contract::source::{RemoteFolder, SyncCursor};
@@ -59,6 +61,7 @@ pub const CACHE_KIB: u32 = 8192;
 /// A [`Store`] in one SQLite database.
 pub struct SqliteStore {
     conn: Connection,
+    changed: ChangedThreads,
 }
 
 impl SqliteStore {
@@ -130,7 +133,10 @@ impl SqliteStore {
         // Every transaction on this file writes, and two connections of the app do. A deferred
         // one that has read cannot wait for the other writer: SQLite fails it at once.
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            changed: ChangedThreads::default(),
+        })
     }
 
     /// Saves Messages in one transaction: all of them, or none.
@@ -155,6 +161,21 @@ impl SqliteStore {
         tx.commit().db()?;
         Ok(ids)
     }
+}
+
+fn folder_roles(
+    conn: &Connection,
+    account: AccountId,
+) -> Result<Vec<(FolderId, Option<FolderRole>)>> {
+    conn.prepare_cached("SELECT id, role FROM folders WHERE account = ?")
+        .db()?
+        .query_map([account.0], |r| {
+            let role = r.get::<_, Option<Column<_>>>(1)?;
+            Ok((FolderId(r.get(0)?), role.map(|c| c.0)))
+        })
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()
 }
 
 impl Store for SqliteStore {
@@ -312,6 +333,7 @@ impl Store for SqliteStore {
     fn set_folders(&mut self, account: AccountId, folders: &[RemoteFolder]) -> Result<Vec<Folder>> {
         let tx = self.conn.transaction().db()?;
         require_account(&tx, account)?;
+        let before = folder_roles(&tx, account)?;
         let mut saved = Vec::with_capacity(folders.len());
         {
             let mut upsert = tx
@@ -345,6 +367,13 @@ impl Store for SqliteStore {
         )
         .db()?;
         tx.commit().db()?;
+        // A Folder that went, or that is Trash now or no longer, moves mail in and out of chats.
+        if before
+            .iter()
+            .any(|(id, role)| !saved.iter().any(|f| f.id == *id && f.role == *role))
+        {
+            self.changed.all();
+        }
         Ok(saved)
     }
 
@@ -511,10 +540,13 @@ impl Store for SqliteStore {
         folders: &[FolderId],
     ) -> Result<()> {
         let tx = self.conn.transaction().db()?;
-        let (id, _) =
+        let (id, thread) =
             messages::find(&tx, account, remote_id)?.ok_or_else(|| not_found(remote_id))?;
         messages::set_folders(&tx, account, id, folders)?;
-        tx.commit().db()
+        tx.commit().db()?;
+        // The row of the Thread stays as it is, so the hook does not see this.
+        self.changed.add(thread);
+        Ok(())
     }
 
     fn delete_message(&mut self, account: AccountId, remote_id: &str) -> Result<()> {

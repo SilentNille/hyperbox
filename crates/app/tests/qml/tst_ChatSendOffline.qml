@@ -31,6 +31,18 @@ Item {
     readonly property string omar: "2/p/omar.farouk@example.org"
     function check(ok, what) { if (!ok) console.error("FAIL: " + what) }
     function shows(chat) { return !!shell?.chatActive && shell.chat.key === chat && box.chat.key === chat }
+    function find(item, name) {
+        for (const c of item?.children ?? []) {
+            const found = !c.visible ? null : c.objectName === name ? c : find(c, name)
+            if (found) return found
+        }
+        return null
+    }
+    // The pill does not cover the mail that waits at the end of the chat.
+    function uncovered() {
+        const mail = find(shell.chatPane.listView.headerItem, "chatSent")
+        return !!mail && mail.mapToItem(null, 0, mail.height).y <= flow.toast.messageItem.mapToItem(null, 0, 0).y
+    }
     function people() { return box.people.map(p => p.email).join() }
 
     StepDriver {
@@ -43,7 +55,7 @@ Item {
                 test.box.textArea.insert(0, "No network here")
                 test.box.send()
             } },
-            { what: "it waits", until: () => test.outbox.length === 1 && test.flow.toast.visible && test.flow.toast.message.startsWith("Queued"), then: () => {
+            { what: "it waits", until: () => test.outbox.length === 1 && test.flow.toast.visible && test.flow.toast.message.startsWith("Queued") && test.uncovered(), then: () => {
                 test.check(test.box.textArea.text === "", "the box is empty, got " + test.box.textArea.text)
                 test.check(test.outbox[0].account === 2 && test.outbox[0].to.join() === "Omar Farouk", "for Omar, got " + JSON.stringify(test.outbox[0]))
                 test.flow.toast.actionClicked()

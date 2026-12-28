@@ -24,10 +24,13 @@ QtObject {
     // In a list a name has no comma, and its letters keep their direction to themselves.
     function whoLabels(people) {
         const names = people.map(p => p.name && p.name !== p.email && !/[@<>\uFE6B\uFF20\uFF1C\uFF1E]/.test(p.name) ? p.name : "")
+        // As names::look in crates/core: what nobody sees does not tell two names apart.
+        const looks = names.map(name => name.replace(/[,;\u060C\u061B\u3001\uFF0C\uFF1B\u00AD\u034F\u061C\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDDEF]/g, "")
+            .replace(/\s+/g, " ").trim().toLowerCase())
         const many = people.length > 1
         return people.map((p, i) => {
             const name = names[i]
-            if (!name || people.some((other, k) => other.email.toLowerCase() !== p.email.toLowerCase() && names[k].toLowerCase() === name.toLowerCase()))
+            if (!name || people.some((other, k) => other.email.toLowerCase() !== p.email.toLowerCase() && names[k] && looks[k] === looks[i]))
                 return p.email
             const plain = many ? name.replace(/[,;\u060C\u061B\u3001\uFF0C\uFF1B]+/g, "") : name
             return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\uD802\uD803\uD83A\uD83B]/.test(plain) ? "\u2068" + plain + "\u2069" : plain

@@ -357,7 +357,46 @@ FocusScope {
     property Item formAnchor: null
     readonly property bool creating: quickCreate.item?.visible ?? false
     function cancelPicking() { if (range.front) range.front.picking = false }
-    function createOnDate(date, minute = 540, anchor = null, point = null) {
+    // The accounts and a half-written event are read: an event from a chat can start.
+    readonly property bool accountsRead: week.startDate !== undefined && !drafts.reading
+    // The event that a chat asked for before that ({ account, guests }).
+    property var wanted: null
+    onAccountsReadChanged: if (accountsRead && wanted) createWith(wanted.account, wanted.guests)
+    function writableOf(account) {
+        const calendars = accounts.find(a => a.key === "a:" + account)?.calendars.filter(c => c.writable) ?? []
+        return calendars.find(c => c.primary) ?? calendars[0] ?? null
+    }
+    // Why no event can start in a calendar of `account`, and what to do; empty when one can.
+    function missingCalendar(account) {
+        if (writableOf(account)) return ""
+        const a = accounts.find(a => a.key === "a:" + account)
+        const name = a?.name ?? ""
+        if (a && !a.calendars.length && a.connected) return qsTr("Hyperbox has not loaded the calendars of %1: open Calendar to load them").arg(name)
+        if (a && !a.calendars.length && (a.google || a.caldav)) return qsTr("The calendar of %1 is not connected: connect it in Calendar").arg(name)
+        return qsTr("%1 has no calendar for new events: choose another one in Calendar").arg(name)
+    }
+    // A new event today with `guests` ([address]), in a calendar of `account` and no other one.
+    function createWith(account, guests) {
+        wanted = accountsRead ? null : { account, guests }
+        if (wanted) return
+        if (hasRetainedDraft) {
+            resumeDraft()
+            if (hasRetainedDraft) return
+            actionToast.message = qsTr("Save or close this event first, then start the one from the chat")
+            return actionToast.show()
+        }
+        const missing = missingCalendar(account)
+        if (missing !== "") {
+            actionToast.message = missing
+            return actionToast.show()
+        }
+        const calendar = writableOf(account).key
+        if (!writableCalendars.some(c => c.value === calendar)) chooseScope("a:" + account)
+        bookingView = ""
+        bookingToOpen = ""
+        createOnDate(today, 540, null, null, calendar, guests)
+    }
+    function createOnDate(date, minute = 540, anchor = null, point = null, calendar = "", guests = []) {
         if (!activePage || !defaultCalendar || creating || editing || !draftAvailable) return
         if (hasRetainedDraft) { resumeDraft(); return }
         const column = Math.round((utcDay(date) - utcDay(rangeStart)) / 86400000)
@@ -372,9 +411,9 @@ FocusScope {
                 grid.contentY = Math.max(0, Math.min(grid.contentHeight - grid.height, top - hourHeight))
             anchor = range.front.slot
         }
-        openQuickCreate(anchor || (root.compact ? toolbar.backButton : navHost), point)
+        openQuickCreate(anchor || (root.compact ? toolbar.backButton : navHost), point, calendar, guests)
     }
-    function openQuickCreate(anchor, point = null) {
+    function openQuickCreate(anchor, point = null, calendar = "", guests = []) {
         if (!draftAvailable || !defaultCalendar) return
         if (hasRetainedDraft) { resumeDraft(); return }
         if (details.item?.visible) details.item.close()
@@ -383,7 +422,7 @@ FocusScope {
         quickCreate.active = true
         if (quickCreate.item) {
             quickCreate.item.anchorPoint = point
-            quickCreate.item.begin(defaultCalendar.value, weekModel.newEventId())
+            quickCreate.item.begin(calendar || defaultCalendar.value, weekModel.newEventId(), guests)
         }
     }
     function dismissDraft() {
@@ -877,6 +916,7 @@ FocusScope {
     }
     onActivePageChanged: {
         if (!ready || activePage) return
+        wanted = null
         if (details.item?.visible) details.item.close()
         if (!suspending && (quickCreate.item?.visible || eventEditor.item?.visible)) {
             if (embedded) drafts.suspend()

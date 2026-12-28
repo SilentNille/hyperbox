@@ -1,6 +1,6 @@
 //! `ChatBook`: the chats of the mail (docs/adr/0031) for the chat list. The app keeps one
-//! [`Book`], read off the GUI thread and again for an Account whose mail changed. Nothing is read
-//! before the first `ChatBook` is made, so Classic does not pay for it.
+//! [`Book`], read off the GUI thread; after that it reads only the Threads that changed. Nothing
+//! is read before the first `ChatBook` is made, so Classic does not pay for it.
 //!
 //! `json`: `{ people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with at most
 //! `limit` chats, newest first (`hyperbox_core::chats::Chat`, with [`closed`]).
@@ -48,23 +48,46 @@ pub mod qobject {
         /// The chat is there.
         #[qinvokable]
         fn has(self: &ChatBook, key: &QString) -> bool;
+
+        /// The chats that the person merged, as the settings keep them (`hyperbox_core::merges`).
+        #[qinvokable]
+        #[cxx_name = "setMerges"]
+        fn set_merges(self: &ChatBook, text: &QString);
+
+        /// The key of the chat that has the mail of the chat `key`, which can be merged.
+        #[qinvokable]
+        fn resolve(self: &ChatBook, key: &QString) -> QString;
+
+        /// The settings' text with two chats of one person each and one Account merged; as it is
+        /// for any other two.
+        #[qinvokable]
+        fn merged(self: &ChatBook, one: &QString, other: &QString) -> QString;
+
+        /// The settings' text with the merged chat `key` taken apart.
+        #[qinvokable]
+        fn separated(self: &ChatBook, key: &QString) -> QString;
     }
 
     impl cxx_qt::Initialize for ChatBook {}
     impl cxx_qt::Threading for ChatBook {}
 }
 
-use std::collections::HashSet;
 use std::pin::Pin;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use hyperbox_core::chats::{Book, Chat, ChatThread, Opener, Section};
 use hyperbox_core::contract::Result;
-use hyperbox_core::contract::model::{AccountId, FolderId, FolderRole, ThreadId};
+use hyperbox_core::contract::model::{
+    Account, AccountId, FolderId, FolderRole, ThreadId, ThreadRow,
+};
 use hyperbox_core::contract::query::{Query, Term};
 use hyperbox_core::contract::store::{Page, Store};
+use hyperbox_core::merges::{Merges, Set};
+use hyperbox_mcp::settings::account_key;
 use hyperbox_store::{chat_thread_in, opener_in};
 use hyperbox_sync::Event;
 use serde_json::json;
@@ -82,8 +105,11 @@ pub(crate) struct Reads {
 }
 
 struct Shared {
-    book: Mutex<Book>,
+    /// A read-write lock: the GUI thread asks the book while another thread groups the chats.
+    book: RwLock<Book>,
     reads: watch::Sender<Reads>,
+    /// Taken after `book`, never before it.
+    merges: Mutex<Merges>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -93,15 +119,52 @@ fn shared() -> &'static Shared {
     SHARED.get_or_init(|| {
         service().spawn(keep_current(service()));
         Shared {
-            book: Mutex::default(),
+            book: RwLock::default(),
             reads: watch::Sender::default(),
+            merges: Mutex::default(),
         }
     })
 }
 
-fn book() -> MutexGuard<'static, Book> {
+fn book() -> RwLockReadGuard<'static, Book> {
     let book = &shared().book;
-    book.lock().unwrap_or_else(PoisonError::into_inner)
+    book.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn change() -> RwLockWriteGuard<'static, Book> {
+    let book = &shared().book;
+    book.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn merges() -> MutexGuard<'static, Merges> {
+    let merges = &shared().merges;
+    merges.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The merges of the accounts that are here. An id with another address is another account.
+fn sets<'a>(
+    merges: &Merges,
+    accounts: impl IntoIterator<Item = &'a Account>,
+) -> Vec<(AccountId, Vec<Set>)> {
+    (accounts.into_iter())
+        .map(|a| (a.id, merges.of(&account_key(a.id.0, &a.address)).to_vec()))
+        .collect()
+}
+
+/// The account and the address of the key of a chat with one person; `None` for a group, a sender
+/// of automated mail and mail to oneself.
+fn one_person(key: &str) -> Option<(AccountId, &str)> {
+    let (account, rest) = key.split_once('/')?;
+    let email = rest.strip_prefix("p/")?;
+    let account = AccountId(account.parse().ok()?);
+    (!email.is_empty() && !email.contains(',')).then_some((account, email))
+}
+
+/// The key of the account in the settings.
+fn saved_key(account: AccountId) -> Option<String> {
+    let accounts = service().watch_accounts();
+    let address = accounts.borrow().get(&account)?.address.clone();
+    Some(account_key(account.0, &address))
 }
 
 /// The Threads of the chat `key`, newest first.
@@ -109,29 +172,55 @@ pub(crate) fn threads(key: &str) -> Vec<ThreadId> {
     book().threads(key)
 }
 
-/// Reads every Account once, then each one again after its mail changed.
+/// Keeps those of the Threads that the chat `key` holds.
+pub(crate) fn keep_in(key: &str, ids: &mut Vec<ThreadId>) {
+    let book = book();
+    let key = book.resolve(key);
+    ids.retain(|id| book.chat_of(*id) == Some(key));
+}
+
+/// Takes the read receipts out of the rows of a chat.
+pub(crate) fn leave_out_receipts(rows: &mut [ThreadRow]) {
+    book().leave_out_receipts(rows);
+}
+
+/// Reads every Account once, then the Threads that changed.
 async fn keep_current(s: &'static Service) {
     let mut events = s.engine.events();
     let mut accounts = s.watch_accounts();
-    let mut stale: Option<HashSet<AccountId>> = None; // None: every Account
+    let mut all = true;
     loop {
+        // The threads of a new Account wait for a read that knows it.
+        all |= accounts.has_changed().unwrap_or(false);
         let known: Vec<_> = accounts.borrow_and_update().values().cloned().collect();
         let own = known
             .iter()
             .map(|a| (a.id, own_addresses(std::slice::from_ref(a))));
-        book().set_accounts(own.collect::<Vec<_>>());
+        {
+            let mut book = change();
+            book.set_accounts(own.collect::<Vec<_>>());
+            book.set_merges(sets(&merges(), &known));
+        }
         let mut error = String::new();
-        for a in known {
-            if stale.as_ref().is_some_and(|ids| !ids.contains(&a.id)) {
-                continue;
+        // Also before a read of everything: what is written from here on is for the next one.
+        let written = s.written_threads().await.filter(|_| !all);
+        all = false;
+        if let Some(ids) = written {
+            match read_some(s, ids.clone()).await {
+                Ok(threads) => change().update(&ids, threads),
+                Err(e) => error = e.to_string(),
             }
-            match read(s, a.id).await {
-                Ok(threads) => book().replace(a.id, threads),
-                Err(e) => {
-                    log::warn!("the chats did not load: {e}");
-                    error = e.to_string();
+        } else {
+            for a in known {
+                match read(s, a.id).await {
+                    Ok(threads) => change().replace(a.id, threads),
+                    Err(e) => error = e.to_string(),
                 }
             }
+        }
+        if !error.is_empty() {
+            log::warn!("the chats did not load: {error}");
+            all = true;
         }
         shared().reads.send_modify(|r| {
             r.done += 1;
@@ -139,49 +228,56 @@ async fn keep_current(s: &'static Service) {
         });
         // A sync saves several pages a second: the changes during this pause are one read.
         tokio::time::sleep(Service::BUSY).await;
-        let mut changed = HashSet::new();
-        let mut all = false;
-        while changed.is_empty() && !all {
+        loop {
             tokio::select! {
                 update = accounts.changed() => {
                     if update.is_err() {
                         return;
                     }
                     all = true;
+                    break;
                 }
                 event = events.recv() => match event {
-                    Ok(Event::ThreadsChanged { account }) => { changed.insert(account); }
-                    Err(RecvError::Lagged(_)) => all = true,
+                    Ok(Event::ThreadsChanged { .. }) | Err(RecvError::Lagged(_)) => break,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return,
                 }
             }
         }
         tokio::time::sleep(Service::SETTLE).await;
-        loop {
-            use tokio::sync::broadcast::error::TryRecvError;
-            match events.try_recv() {
-                Ok(Event::ThreadsChanged { account }) => {
-                    changed.insert(account);
-                }
-                Ok(_) => {}
-                Err(TryRecvError::Lagged(_)) => all = true,
-                Err(_) => break,
-            }
-        }
-        stale = (!all).then_some(changed);
+        // The next read has what these name.
+        events = events.resubscribe();
     }
 }
 
 /// The Account's Threads that are in a chat: the store file's query, or in the demo, the same
 /// from the engine's store.
 async fn read(s: &Service, account: AccountId) -> Result<Vec<ChatThread>> {
-    if let Some(read) = s.store_read(move |store| store.chat_threads(account)).await {
-        return read;
-    }
-    s.engine
-        .read(move |store| read_contract(store, account))
+    match s
+        .store_read(move |store| store.chat_threads(account).map(clean))
         .await
+    {
+        Some(read) => read,
+        None => {
+            (s.engine)
+                .read(move |store| read_contract(store, account).map(clean))
+                .await
+        }
+    }
+}
+
+/// Those of the Threads that are in a chat, from the store file.
+async fn read_some(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<ChatThread>> {
+    let read = s.store_read(move |store| store.chat_threads_of(&ids).map(clean));
+    read.await.unwrap_or_else(|| Ok(Vec::new()))
+}
+
+/// Makes the lines ready to show. On the thread that read them: a large Account has many.
+fn clean(mut threads: Vec<ChatThread>) -> Vec<ChatThread> {
+    for thread in &mut threads {
+        thread.snippet = hyperbox_mime::chat_line(&thread.snippet);
+    }
+    threads
 }
 
 /// `SqliteStore::chat_threads` with the `Store` contract only. For a small store: one page holds
@@ -209,27 +305,36 @@ fn read_contract(store: &dyn Store, account: AccountId) -> Result<Vec<ChatThread
 /// The first Message of each of these Threads.
 pub(crate) async fn openers(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<Opener>> {
     let asked = ids.clone();
-    if let Some(read) = s.store_read(move |store| store.openers(&asked)).await {
-        return read;
+    let read = match s.store_read(move |store| store.openers(&asked)).await {
+        Some(read) => read,
+        None => {
+            (s.engine)
+                .read(move |store| {
+                    let mut found = Vec::new();
+                    for id in ids {
+                        let messages = store.thread(id)?;
+                        found.extend(opener_in(id, messages.iter().map(|(meta, _)| meta)));
+                    }
+                    Ok(found)
+                })
+                .await
+        }
+    };
+    let mut openers = read?;
+    for opener in &mut openers {
+        opener.text = hyperbox_mime::chat_line(&opener.text);
     }
-    s.engine
-        .read(move |store| {
-            let mut found = Vec::new();
-            for id in ids {
-                let messages = store.thread(id)?;
-                found.extend(opener_in(id, messages.iter().map(|(meta, _)| meta)));
-            }
-            Ok(found)
-        })
-        .await
+    Ok(openers)
 }
 
 /// A chat that `filter` (lower case) finds: a part of a name or an address.
 fn matches(chat: &Chat, filter: &str) -> bool {
     filter.is_empty()
-        || chat.people.iter().any(|p| {
-            p.name.to_lowercase().contains(filter) || p.email.to_lowercase().contains(filter)
-        })
+        || (chat.people.iter())
+            .chain(chat.addresses.iter().map(|w| &w.person))
+            .any(|p| {
+                p.name.to_lowercase().contains(filter) || p.email.to_lowercase().contains(filter)
+            })
 }
 
 /// Why nobody can write to the chat: `self` (it has only the person's own addresses), `noReply`
@@ -319,21 +424,28 @@ impl cxx_qt::Initialize for qobject::ChatBook {
         let mut view = self.view.subscribe();
         let mut reads = shared().reads.subscribe();
         service().spawn(async move {
+            // The chats of the last read: another view of them is only another list.
+            let mut chats = Arc::new(Vec::new());
+            let mut grouped = None;
             loop {
                 let read = reads.borrow_and_update().clone();
                 let shown = view.borrow_and_update().clone();
                 // Grouping a large mailbox takes a while: never on the runtime's own threads.
+                let last = (grouped == Some(read.done)).then(|| Arc::clone(&chats));
                 let made = tokio::task::spawn_blocking(move || {
-                    let chats = book().chats();
-                    let current = chats.iter().find(|c| c.key == shown.current);
-                    (
-                        list(&chats, shown.account, &shown.filter, shown.limit),
-                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string()),
-                    )
+                    let chats = last.unwrap_or_else(|| Arc::new(book().chats()));
+                    let key = book().resolve(&shown.current).to_owned();
+                    let current = chats.iter().find(|c| c.key == key);
+                    let current =
+                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string());
+                    let json = list(&chats, shown.account, &shown.filter, shown.limit);
+                    (chats, json, current)
                 });
-                let Ok((json, current)) = made.await else {
+                let Ok((made, json, current)) = made.await else {
                     return;
                 };
+                chats = made;
+                grouped = Some(read.done);
                 if qt
                     .queue(move |model| model.publish(&json, &current, &read))
                     .is_err()
@@ -385,8 +497,8 @@ impl qobject::ChatBook {
     }
 
     fn chat_of(&self, thread: f64) -> QString {
-        let key = book().chat_of(ThreadId(thread as i64)).unwrap_or_default();
-        QString::from(key.as_str())
+        let book = book();
+        QString::from(book.chat_of(ThreadId(thread as i64)).unwrap_or_default())
     }
 
     fn unread_in(&self, key: &QString) -> QString {
@@ -400,6 +512,50 @@ impl qobject::ChatBook {
 
     fn has(&self, key: &QString) -> bool {
         !book().threads(&key.to_string()).is_empty()
+    }
+
+    // The grouping is in memory, and the chats that QML asks for next are the merged ones.
+    fn set_merges(&self, text: &QString) {
+        let accounts = service().watch_accounts();
+        {
+            let mut book = change();
+            let mut merges = merges();
+            *merges = Merges::parse(&text.to_string());
+            book.set_merges(sets(&merges, accounts.borrow().values()));
+        }
+        // The first read is still to come: it has the merges too.
+        shared().reads.send_if_modified(|r| {
+            let read = r.done > 0;
+            r.done += u64::from(read);
+            read
+        });
+    }
+
+    fn resolve(&self, key: &QString) -> QString {
+        QString::from(book().resolve(&key.to_string()))
+    }
+
+    fn merged(&self, one: &QString, other: &QString) -> QString {
+        let mut merges = merges().clone();
+        let (one, other) = (one.to_string(), other.to_string());
+        if let (Some((account, a)), Some((same, b))) = (one_person(&one), one_person(&other))
+            && account == same
+            && let Some(saved) = saved_key(account)
+        {
+            merges.join(&saved, a, b);
+        }
+        QString::from(merges.to_text().as_str())
+    }
+
+    fn separated(&self, key: &QString) -> QString {
+        let mut merges = merges().clone();
+        let key = key.to_string();
+        if let Some((account, email)) = one_person(&key)
+            && let Some(saved) = saved_key(account)
+        {
+            merges.separate(&saved, email);
+        }
+        QString::from(merges.to_text().as_str())
     }
 }
 
@@ -434,6 +590,8 @@ mod tests {
             snippet: String::new(),
             own: false,
             last: String::new(),
+            keys: Vec::new(),
+            addresses: Vec::new(),
         }
     }
 
@@ -485,6 +643,22 @@ mod tests {
             json["automated"]["chats"][0]["to"][0]["email"],
             "noreply@example.com"
         );
+    }
+
+    #[test]
+    fn a_merge_is_of_two_people_in_an_account_that_is_here() {
+        assert_eq!(one_person("1/p/a@x"), Some((AccountId(1), "a@x")));
+        for key in ["", "none", "1/p/", "1/a/a@x", "1/p/a@x,b@x", "x/p/a@x"] {
+            assert_eq!(one_person(key), None, "{key}");
+        }
+        let mut accounts = hyperbox_demo::demo_accounts();
+        accounts[0].id = AccountId(1);
+        let mut merges = Merges::default();
+        merges.join(&account_key(1, &accounts[0].address), "a@x", "b@x");
+        assert_eq!(sets(&merges, &accounts[..1])[0].1.len(), 1);
+        // The id of an account that went, on another one.
+        accounts[0].address = "new@example.com".into();
+        assert!(sets(&merges, &accounts[..1])[0].1.is_empty());
     }
 
     /// Both ways to read the chats give the same ones, on the demo's mail.
@@ -543,5 +717,187 @@ mod tests {
         for chat in &chats {
             assert_eq!(book.threads(&chat.key), contract.threads(&chat.key));
         }
+    }
+
+    /// A server that has mail to give, and keeps what it is told. The first has a long chat.
+    fn server(tone: u8) -> hyperbox_core::contract::session::Session {
+        let source = match tone {
+            1 => hyperbox_demo::DemoSource::long_chat(),
+            _ => hyperbox_demo::DemoSource::new(tone),
+        };
+        hyperbox_core::contract::session::Session::single(std::sync::Arc::new(source))
+    }
+
+    /// The chats and their Threads of a new book that reads every Account of the store file.
+    async fn read_again(s: &Service) -> Book {
+        let accounts: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
+        let mut book = Book::default();
+        book.set_accounts(
+            (accounts.iter()).map(|a| (a.id, own_addresses(std::slice::from_ref(a)))),
+        );
+        book.set_merges(sets(&merges(), &accounts));
+        for a in accounts {
+            book.replace(a.id, read(s, a.id).await.unwrap());
+        }
+        book
+    }
+
+    /// Waits until the app's book is what a full read of the store file gives, and `there` holds.
+    async fn current(s: &Service, what: &str, there: impl Fn(&Book) -> bool) {
+        let all = |b: &Book| -> Vec<(Chat, Vec<ThreadId>)> {
+            let with = |c: Chat| (b.threads(&c.key), c);
+            b.chats()
+                .into_iter()
+                .map(with)
+                .map(|(t, c)| (c, t))
+                .collect()
+        };
+        for _ in 0..200 {
+            let fresh = read_again(s).await;
+            if there(&fresh) && all(&book()) == all(&fresh) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let (fresh, kept) = (all(&read_again(s).await), all(&book()));
+        let old: Vec<_> = kept.iter().filter(|c| !fresh.contains(c)).collect();
+        let missed: Vec<_> = fresh.iter().filter(|c| !kept.contains(c)).collect();
+        panic!("{what}: the chats are not current.\nold: {old:#?}\nmissed: {missed:#?}");
+    }
+
+    /// The app on a store file reads only the Threads that changed. After each change its chats
+    /// are those of a full read: mail that arrives, read, archive, delete and their Undo, a move
+    /// to Spam, a merge, a new Account and one that goes.
+    #[test]
+    fn the_chats_of_a_store_file_follow_every_change() {
+        use hyperbox_core::contract::model::FlagChanges;
+        use hyperbox_demo::demo_accounts;
+        // The app's one service is this test's own: nextest gives each test a process.
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("left out: it needs a process of its own (cargo nextest)");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        crate::service::set_mode(crate::service::Mode::Real {
+            data: dir.path().to_owned(),
+            offline: true,
+        });
+        let s = service();
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            shared();
+            // New Accounts, and their first mail.
+            let mut ids = Vec::new();
+            for account in demo_accounts().into_iter().take(2) {
+                let tone = account.tone;
+                ids.push(crate::service::tests::add_synced(s, account, server(tone)).await);
+                let n = ids.len();
+                current(s, "a new account", |b| {
+                    b.chats()
+                        .iter()
+                        .map(|c| c.account)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == n
+                })
+                .await;
+            }
+            let lina = "1/p/lina.haddad@example.com";
+            current(s, "a long chat", |b| b.threads(lina).len() > 100).await;
+
+            // Read and unread.
+            let threads = book().threads(lina);
+            let first = threads[0];
+            let message = s
+                .engine
+                .read(move |st| Ok(st.thread(first)?[0].0.id))
+                .await
+                .unwrap();
+            for seen in [false, true] {
+                let to = FlagChanges {
+                    seen: Some(seen),
+                    ..FlagChanges::default()
+                };
+                s.engine.set_flags(message, to).await.unwrap();
+                current(s, "read", |b| b.unread(lina).contains(&first) != seen).await;
+            }
+
+            // Archived mail stays in its chat, deleted mail leaves it, and Undo brings it back.
+            s.engine.archive(first).await.unwrap();
+            current(s, "archive", |b| b.threads(lina) == threads).await;
+            s.engine.unarchive(first).await.unwrap();
+            current(s, "Undo of archive", |b| b.threads(lina) == threads).await;
+            let places = s
+                .engine
+                .read(move |st| {
+                    Ok(st
+                        .thread(first)?
+                        .into_iter()
+                        .map(|(m, _)| (m.id, m.folders))
+                        .collect::<Vec<_>>())
+                })
+                .await
+                .unwrap();
+            s.engine.trash(first).await.unwrap();
+            current(s, "delete", |b| b.threads(lina) == threads[1..]).await;
+            s.engine.restore(places).await.unwrap();
+            current(s, "Undo of delete", |b| b.threads(lina) == threads).await;
+
+            // To Spam and back.
+            let account = ids[0];
+            let folders = s.engine.read(move |st| st.folders(account)).await.unwrap();
+            let role = |r| folders.iter().find(|f| f.role == Some(r)).unwrap().id;
+            let (inbox, spam) = (role(FolderRole::Inbox), role(FolderRole::Spam));
+            s.engine
+                .move_to(first, vec![spam], vec![inbox])
+                .await
+                .unwrap();
+            current(s, "Spam", |b| b.threads(lina) == threads[1..]).await;
+            s.engine
+                .move_to(first, vec![inbox], vec![spam])
+                .await
+                .unwrap();
+            current(s, "from Spam", |b| b.threads(lina) == threads).await;
+
+            // Two chats in one: new changes show in the merged chat too.
+            let other = (book().chats().into_iter())
+                .find(|c| {
+                    c.account == ids[0]
+                        && c.section == Section::People
+                        && c.people.len() == 1
+                        && c.key != lina
+                })
+                .unwrap();
+            let saved = saved_key(ids[0]).unwrap();
+            let both = threads.len() + book().threads(&other.key).len();
+            merges().join(&saved, "lina.haddad@example.com", &other.people[0].email);
+            let known: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
+            let made = sets(&merges(), &known);
+            change().set_merges(made);
+            current(s, "merge", |b| b.threads(lina).len() == both).await;
+            s.engine.trash(first).await.unwrap();
+            current(s, "delete in a merged chat", |b| {
+                b.threads(lina).len() == both - 1
+            })
+            .await;
+            merges().separate(&saved, "lina.haddad@example.com");
+            change().set_merges(Vec::new());
+            current(s, "separate", |b| b.threads(lina) == threads[1..]).await;
+
+            // An Account that goes takes its chats along; a new one with other mail comes.
+            s.remove_account(ids[1]).await.unwrap();
+            current(s, "an account went", |b| {
+                b.chats().iter().all(|c| c.account == ids[0])
+            })
+            .await;
+            let last = demo_accounts().remove(2);
+            let tone = last.tone;
+            let id = crate::service::tests::add_synced(s, last, server(tone)).await;
+            current(s, "another account", |b| {
+                b.chats().iter().any(|c| c.account == id)
+            })
+            .await;
+        });
+        run.block_on(s.engine.shutdown());
     }
 }

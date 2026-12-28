@@ -1,0 +1,133 @@
+# The Linux build of this fork (chat mode, docs/adr/0031): an x86_64 AppImage as an artifact of the
+# run, on GitHub's own runners and with no secrets. It makes no tag, release or package. The build
+# is the release's (packaging/appimage), so the steps follow release.yml.
+#   Actions → Chat build for Linux → Run workflow. A push to chat-next that changes the packaging
+#   also runs it.
+name: Chat build for Linux
+on:
+  workflow_dispatch:
+  push:
+    branches: [chat-next]
+    paths:
+      - .github/workflows/chat-linux.yml
+      - packaging/appimage/**
+permissions:
+  contents: read
+concurrency:
+  group: chat-linux-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # sccache keeps compiled Rust and the C++ of cxx-qt in the GitHub Actions cache.
+  SCCACHE_GHA_ENABLED: "true"
+  CARGO_BUILD_RUSTC_WRAPPER: sccache
+  RUSTC_WRAPPER: sccache
+  # Not a version of the original: 0.0.<run>.
+  VERSION: 0.0.${{ github.run_number }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The build image (Ubuntu 22.04, Qt, linuxdeploy, vpk) as a file in the Actions cache: the
+      # release keeps it in GHCR, which needs a package. Saved at once, so a failed build keeps it.
+      - id: image
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/build-image.tar.zst
+          key: build-image-${{ hashFiles('packaging/appimage/Dockerfile') }}
+      - name: Load the build image
+        if: steps.image.outputs.cache-hit == 'true'
+        run: zstd -dc ~/build-image.tar.zst | docker load
+      - name: Make the build image
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          docker build -t hyperbox-appimage packaging/appimage
+          docker save hyperbox-appimage | zstd -T0 -q -o ~/build-image.tar.zst
+      - if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/build-image.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
+      - run: rm -f ~/build-image.tar.zst
+      # The cargo registry and git sources only; sccache caches the compiled code.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.21.0"
+      - name: Build
+        run: |
+          mkdir -p ~/.cargo/registry ~/.cargo/git
+          docker run --rm -v "$PWD:/src" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -v "$SCCACHE_PATH:/usr/local/bin/sccache:ro" \
+            -e SCCACHE_GHA_ENABLED -e ACTIONS_RESULTS_URL -e ACTIONS_RUNTIME_TOKEN -e ACTIONS_CACHE_URL \
+            -e ACTIONS_CACHE_SERVICE_V2 -e CARGO_BUILD_RUSTC_WRAPPER -e RUSTC_WRAPPER \
+            -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL -e HYPERBOX_VERSION="$VERSION" \
+            hyperbox-appimage bash -c "packaging/appimage/build.sh && sccache --show-stats"
+          # The container wrote as root; rust-cache saves as the runner's user.
+          sudo chown -R "$(id -u):$(id -g)" target dist ~/.cargo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hyperbox-chat-linux-x86_64
+          path: dist/appimage/HyperboxChat-*.AppImage
+          if-no-files-found: error
+
+  # A clean Ubuntu that never saw the build: the libraries, then the demo in chat mode.
+  start:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: hyperbox-chat-linux-x86_64
+          path: dist
+      - name: Start the demo
+        run: |
+          chmod +x dist/*.AppImage
+          mkdir out
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging:/p:ro" -v "$PWD/out:/out" ubuntu:24.04 \
+            bash -c '/p/appimage/smoke.sh "$1" && /p/appimage/start.sh "$1" /out' \
+            _ "/dist/HyperboxChat-$VERSION-linux-x86_64.AppImage"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-screenshot-and-log
+          path: out/
+
+  # The crates that chat mode changed and that need no Qt.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.21.0"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Without the tests of speed, as tools/ci.py on GitHub's runners: they are too slow for them.
+      - name: Tests
+        run: >-
+          cargo nextest run --locked --profile ci -p hyperbox-core -p hyperbox-store -p hyperbox-mime
+          -E 'not test(/_(within|under)_\d+_ms$/)'

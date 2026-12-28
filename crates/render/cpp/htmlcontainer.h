@@ -173,6 +173,7 @@ private:
     void fill(const QRectF& r, const QColor& c, qreal radius);
     static qreal radiusOf(const litehtml::border_radiuses& r);
     QString imageKey(const char* src, const char* baseurl) const;
+    QList<QRectF> tiled(const QRectF& image, const QRectF& clip, litehtml::background_repeat repeat) const;
     static QString metricTwin(const QString& lower);
     static QString standardFont();
     static QString sansFont();

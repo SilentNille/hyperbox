@@ -19,6 +19,21 @@ pub fn reads_as_address(name: &str) -> bool {
     ])
 }
 
+/// The name as people tell it from another one: no letter case, and without the commas and the
+/// characters of no width that nobody sees, the joiners and variation selectors too.
+pub fn look(name: &str) -> String {
+    let seen: String = clean(name)
+        .chars()
+        .filter(|&c| {
+            !matches!(c, ',' | ';' | '\u{060C}' | '\u{061B}' | '\u{3001}' | '\u{FF0C}' | '\u{FF1B}'
+                | '\u{200C}' | '\u{200D}' | '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}'
+                | '\u{E0100}'..='\u{E01EF}')
+        })
+        .collect();
+    let words: Vec<&str> = seen.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
 /// Direction marks, and characters of no width. The joiners stay: Persian and Hindi names need them.
 fn unseen(c: char) -> bool {
     matches!(c, '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}'

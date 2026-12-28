@@ -74,10 +74,11 @@ jobs:
         run: python3 tools/ci.py --base origin/${{ github.base_ref }} --no-qt --step fmt --step clippy --step test
 
   # Pull requests from our own branches that need Qt, and main: the gate on our runner.
+  # A fork has no such runner: the night's job would wait there for a day.
   gate:
     needs: plan
     if: >-
-      !cancelled() && (github.event_name != 'pull_request' ||
+      !cancelled() && github.repository == 'daedlock/hyperbox' && (github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository && needs.plan.outputs.qt == 'true'))
     runs-on: [self-hosted, Linux, X64, hyperbox-ci]
     timeout-minutes: 60
@@ -114,7 +115,7 @@ jobs:
               && python3 tools/ci.py ${BASE:+--base $BASE} $FULL"
 
   ci-ok:
-    if: always()
+    if: always() && github.repository == 'daedlock/hyperbox'
     needs: [plan, quick, gate]
     runs-on: ubuntu-24.04
     timeout-minutes: 2

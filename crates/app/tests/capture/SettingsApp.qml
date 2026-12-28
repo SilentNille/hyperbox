@@ -163,6 +163,10 @@ Item {
     }
     // The Text group in view, and the font picker opened.
     function text() {
+        if (page === "appearance" && state === "chat") {
+            Scroll.reveal(find(main.contentItem, i => i.objectName === "chatEnterControl"))
+            return true
+        }
         if (page !== "appearance" || !["font", "larger", "smaller", "missing", "system"].includes(state)) return false
         const choice = find(main.contentItem, i => i.objectName === "fontChoice")
         Scroll.reveal(choice)

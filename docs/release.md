@@ -1,5 +1,7 @@
 # Make a release
 
+**In this fork** the release workflow does not run. `.github/workflows/chat-linux.yml` builds the Linux x86_64 AppImage from the same `packaging/appimage` on GitHub's runners, with no secrets, and starts its demo in a clean Ubuntu; the file is the run's artifact, never a release. Its names are the fork's own (pack ID `HyperboxChat`, app ID `email.hyperbox.Hyperbox.Chat`), and its updater is off. The guide for people is [chat-linux.md](chat-linux.md). The rest of this page is the original's.
+
 The release workflow (`.github/workflows/release.yml`, [ADR 0017](adr/0017-distribution-and-updates.md)) makes a release in one run: it tags the next version, builds Hyperbox once for each architecture, each on a native runner (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x64 and ARM64). Each Linux build job runs **one** cargo build in an Ubuntu 22.04 container (24.04 for aarch64, see below) with Qt 6.12.0 from Qt's own builds (`packaging/appimage/build.sh`). linuxdeploy puts Qt and Qt WebEngine next to the binary in an AppDir, and the job makes all of the architecture's files from that one AppDir:
 
 | File | For |

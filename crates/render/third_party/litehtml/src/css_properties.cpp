@@ -176,21 +176,25 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 		break;
 	}
 
-	m_css_padding.left   = el->get_property<css_length>(_padding_left_,   false, 0, offset(m_css_padding.left));
-	m_css_padding.right  = el->get_property<css_length>(_padding_right_,  false, 0, offset(m_css_padding.right));
+	// Hyperbox: padding-inline-start and -end are the left and right padding of the element's own
+	// direction (CSS Logical 1). A list's indent (the UA sheet) is its padding at the line start,
+	// the right in a right-to-left list, unless the mail sets that side: a `padding: 0` on a <ul>
+	// left it 40 px in.
+	const css_length unset = css_length::predef_value(-1);
+	m_css_padding.left   = el->get_property<css_length>(_padding_left_,   false, unset, offset(m_css_padding.left));
+	m_css_padding.right  = el->get_property<css_length>(_padding_right_,  false, unset, offset(m_css_padding.right));
 	m_css_padding.top    = el->get_property<css_length>(_padding_top_,    false, 0, offset(m_css_padding.top));
 	m_css_padding.bottom = el->get_property<css_length>(_padding_bottom_, false, 0, offset(m_css_padding.bottom));
-	// Hyperbox: padding-inline-start and -end are the left and right padding of the element's own
-	// direction (CSS Logical 1), so a list's indent (the UA sheet) sits at the right in a
-	// right-to-left list. An unset one leaves the physical padding as it is.
 	{
-		const css_length unset = css_length::predef_value(-1);
-		const css_length& start = el->get_property<css_length>(_padding_inline_start_, false, unset, offset(m_css_padding.left));
-		const css_length& end = el->get_property<css_length>(_padding_inline_end_, false, unset, offset(m_css_padding.right));
-		css_length& left_side = m_direction == direction_rtl ? m_css_padding.right : m_css_padding.left;
-		css_length& right_side = m_direction == direction_rtl ? m_css_padding.left : m_css_padding.right;
-		if (!start.is_predefined()) left_side = start;
-		if (!end.is_predefined()) right_side = end;
+		const css_length start = el->get_property<css_length>(_padding_inline_start_, false, unset, offset(m_css_padding.left));
+		const css_length end = el->get_property<css_length>(_padding_inline_end_, false, unset, offset(m_css_padding.right));
+		const css_length indent = el->get_property<css_length>(__litehtml_list_indent_, false, 0, offset(m_css_padding.left));
+		css_length& start_side = m_direction == direction_rtl ? m_css_padding.right : m_css_padding.left;
+		css_length& end_side = m_direction == direction_rtl ? m_css_padding.left : m_css_padding.right;
+		if (!start.is_predefined()) start_side = start;
+		else if (start_side.is_predefined()) start_side = indent;
+		if (!end.is_predefined()) end_side = end;
+		else if (end_side.is_predefined()) end_side = 0;
 	}
 
 	doc->cvt_units(m_css_padding.left,	 m_font_metrics, 0);

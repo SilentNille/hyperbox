@@ -187,6 +187,7 @@ STRING_ID(
 
 	_border_spacing_,
 	__litehtml_border_spacing_x_,
+	__litehtml_list_indent_, // Hyperbox: see css_properties
 	__litehtml_border_spacing_y_,
 
 	_border_top_,

@@ -507,11 +507,9 @@ void HtmlContainer::draw_image(litehtml::uint_ptr, const litehtml::background_la
     op.op = Op::Image;
     op.image = key;
     op.rect = rect(layer.origin_box);
-    // A background that repeats fills its box with the image at its size; a tiled draw is not
-    // worth its cost for mail, so it shows once, stretched to the box (what Geary's CSS does to
-    // most backgrounds anyway).
     const QRectF clip = rect(layer.clip_box);
     if (op.rect.isEmpty()) op.rect = clip;
+    const QList<QRectF> tiles = tiled(op.rect, clip, layer.repeat);
     op.radius = radiusOf(layer.border_radius);
     DrawOp push;
     push.op = Op::ClipPush;
@@ -519,8 +517,39 @@ void HtmlContainer::draw_image(litehtml::uint_ptr, const litehtml::background_la
     DrawOp pop;
     pop.op = Op::ClipPop;
     ops.push_back(push);
-    ops.push_back(op);
+    // The corners are the box's, not each tile's.
+    if (tiles.size() > 1) op.radius = 0;
+    for (const QRectF& tile : tiles) {
+        op.rect = tile;
+        ops.push_back(op);
+    }
     ops.push_back(pop);
+}
+
+// The places of a background image that repeats in `clip`; `image` is the first. One that would
+// repeat more often than MOST on an axis (a strip of a few pixels, mostly a gradient) is stretched
+// along it, and a page with very many draws shows each once: a mail cannot make the page slow.
+QList<QRectF> HtmlContainer::tiled(const QRectF& image, const QRectF& clip, litehtml::background_repeat repeat) const
+{
+    constexpr int MOST = 32;
+    constexpr size_t MANY = 20000;
+    if (ops.size() > MANY || clip.isEmpty()) return { image };
+    // The start, the size and the count of the tiles along one axis.
+    struct Axis { qreal at, size; int count; };
+    const auto along = [](bool repeats, qreal at, qreal size, qreal from, qreal length) -> Axis {
+        if (!repeats) return { at, size, 1 };
+        if (length > size * (MOST - 1)) return { from, length, 1 };
+        const qreal first = at - std::ceil((at - from) / size) * size;
+        return { first, size, int(std::ceil((from + length - first) / size)) };
+    };
+    const bool both = repeat == litehtml::background_repeat_repeat;
+    const Axis x = along(both || repeat == litehtml::background_repeat_repeat_x, image.x(), image.width(), clip.x(), clip.width());
+    const Axis y = along(both || repeat == litehtml::background_repeat_repeat_y, image.y(), image.height(), clip.y(), clip.height());
+    QList<QRectF> tiles;
+    for (int row = 0; row < y.count; ++row)
+        for (int column = 0; column < x.count; ++column)
+            tiles.append(QRectF(x.at + column * x.size, y.at + row * y.size, x.size, y.size));
+    return tiles;
 }
 
 // Fills and borders

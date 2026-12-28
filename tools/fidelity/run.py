@@ -107,7 +107,8 @@ def compare(reference, name):
         other = ref / f"{stem}.png"
         if not other.exists():
             continue
-        a, b = Image.open(png), Image.open(other)
+        # A Mac's captures have two pixels for each point.
+        a, b = (i.resize((WIDTH, i.height * WIDTH // i.width)) for i in (Image.open(png), Image.open(other)))
         ha, hb = page_height(mine, stem) or a.height, page_height(ref, stem) or b.height
         a, b = a.crop((0, 0, WIDTH, min(ha, HEIGHT))), b.crop((0, 0, WIDTH, min(hb, HEIGHT)))
         side = Image.new("RGB", (2 * WIDTH + 10, max(a.height, b.height)), (128, 128, 128))

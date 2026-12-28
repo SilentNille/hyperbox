@@ -508,7 +508,9 @@ impl View {
             .chat()
             .map(crate::chat_book::threads)
             .unwrap_or_default();
-        chat_rows(store, query, &ids)
+        let mut rows = chat_rows(store, query, &ids)?;
+        crate::chat_book::leave_out_receipts(&mut rows);
+        Ok(rows)
     }
 
     fn folders(
@@ -1031,8 +1033,7 @@ impl qobject::ThreadListModel {
         }
         let mut ids: Vec<ThreadId> = self.sending.iter().map(|s| s.thread).collect();
         if let Some(chat) = self.view.chat() {
-            let held: HashSet<ThreadId> = crate::chat_book::threads(chat).into_iter().collect();
-            ids.retain(|id| held.contains(id));
+            crate::chat_book::keep_in(chat, &mut ids);
         }
         ids.sort();
         ids.dedup();

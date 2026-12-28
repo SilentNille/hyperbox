@@ -20,6 +20,14 @@ Item {
     property bool syncing: false
     // The narrow window's first page: the list fills the space beside the rail.
     property bool fill: false
+    // Settings › Appearance: less space, and the section Automated. A filter finds its chats also
+    // while it is hidden.
+    property bool compact: false
+    property bool automated: true
+    // The chats that the person merged, as the settings have them (hyperbox_core::merges).
+    property string merges: "{}"
+    onMergesChanged: book.setMerges(merges)
+    readonly property bool automatedShown: automated || filtered
     property Component photoResolver: null
     readonly property int islandGap: Theme.islands ? 6 : 0
     readonly property alias listView: rows
@@ -86,7 +94,7 @@ Item {
     property var closed: ({ automated: true })
     // Captures give their own.
     property var sections: JSON.parse(book.json)
-    readonly property bool nothing: !sections.people.total && !sections.groups.total && !sections.automated.total
+    readonly property bool nothing: !sections.people.total && !sections.groups.total && !(automatedShown && sections.automated.total)
     // The chats on show answer a filter: the book reads on another thread, after the typing.
     property bool filtered: false
 
@@ -106,6 +114,7 @@ Item {
         aim()
     }
     Component.onCompleted: {
+        book.setMerges(merges)
         applyView()
         book.setCurrent(current)
     }
@@ -124,7 +133,7 @@ Item {
                 line: "", date: 0, unread: 0, accountId: -1, people: 0, face: "", email: "", otherFace: "", otherEmail: "" }, more)
             for (const section of ["people", "groups", "automated"]) {
                 const part = root.sections[section]
-                if (part.total === 0) continue
+                if (part.total === 0 || section === "automated" && !root.automatedShown) continue
                 const open = root.filtered || !root.closed[section]
                 made.push(row("section:" + section, "section", section, { open, name: labels[section], unread: part.unread }))
                 if (!open) continue
@@ -215,7 +224,7 @@ Item {
             id: search
             objectName: "chatFilter"
             // Nothing to filter before the first chat.
-            visible: !root.nothing || root.filtered || text !== ""
+            visible: !root.nothing || root.filtered || text !== "" || root.sections.automated.total > 0
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
@@ -306,7 +315,7 @@ Item {
                 }
                 objectName: isChat ? "chatRow" : kind === "more" ? "chatMore" : "chatSection"
                 width: ListView.view.width - 16
-                height: isChat ? 60 : 32
+                height: isChat ? (root.compact ? 48 : 60) : 32
                 padding: 0
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
@@ -368,11 +377,15 @@ Item {
                         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                         spacing: 12
                         Item {
-                            implicitWidth: 40
-                            implicitHeight: 40
+                            id: faces
+                            readonly property int size: root.compact ? 32 : 40
+                            // Of each of the two people of a group.
+                            readonly property int small: root.compact ? 20 : 24
+                            implicitWidth: size
+                            implicitHeight: size
                             Face {
                                 visible: row.people === 1
-                                size: 40
+                                size: faces.size
                                 name: row.face
                                 email: row.email
                                 accountId: row.accountId
@@ -380,7 +393,7 @@ Item {
                             // A group: its first two people, one over the other.
                             Face {
                                 visible: row.people > 1
-                                size: 24
+                                size: faces.small
                                 name: row.face
                                 email: row.email
                                 accountId: row.accountId
@@ -388,13 +401,13 @@ Item {
                             Rectangle {
                                 visible: row.people > 1
                                 anchors { right: parent.right; bottom: parent.bottom; margins: -2 }
-                                width: 28
-                                height: 28
-                                radius: 14
+                                width: faces.small + 4
+                                height: width
+                                radius: width / 2
                                 color: row.fillColor.a > 0 ? row.fillColor : Theme.islands ? Theme.island : Theme.navGround
                                 Face {
                                     anchors.centerIn: parent
-                                    size: 24
+                                    size: faces.small
                                     name: row.otherFace
                                     email: row.otherEmail
                                     accountId: row.accountId
@@ -404,7 +417,7 @@ Item {
                             Rectangle {
                                 visible: row.isChat && row.people === 0
                                 anchors.fill: parent
-                                radius: 20
+                                radius: width / 2
                                 color: Theme.surfacePressed
                                 border.width: 1
                                 border.color: Theme.line
@@ -413,7 +426,7 @@ Item {
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 2
+                            spacing: root.compact ? 0 : 2
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -532,7 +545,8 @@ Item {
                 icon: book.error !== "" ? "alert" : root.filtered ? "search" : "inbox"
                 title: book.error !== "" ? qsTr("The chats did not load") : root.filtered ? qsTr("No chat found") : qsTr("No chats yet")
                 body: book.error !== "" ? qsTr("Your mail is safe. Open Folders, or start Hyperbox again.")
-                    : root.filtered ? qsTr("Try a part of a name or an address.") : qsTr("A chat shows here when mail arrives.")
+                    : root.filtered ? qsTr("Try a part of a name or an address.")
+                    : root.sections.automated.total > 0 ? qsTr("Automated mail is hidden. Settings › Appearance shows it.") : qsTr("A chat shows here when mail arrives.")
                 actions: root.filtered && book.error === "" ? [{ label: qsTr("Clear filter"), icon: "x", kbd: "Esc" }] : []
                 onActionClicked: {
                     search.clearQuery()

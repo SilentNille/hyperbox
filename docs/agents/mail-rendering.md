@@ -10,7 +10,7 @@
 - An image texture is made outside the atlas: an atlas texture has no mipmaps, and a mipmapped sampler reads it as black.
 - Tests read the page through `probe(text)`, `ops()` (every draw in item coordinates), `selectText`, `selection()`.
 - A blocked remote image draws nothing and asks nothing. One the user allowed goes through `ThreadReader.fetchImage` (reqwest, rustls, no redirects, 8 MiB).
-- **Fidelity**: `tools/fidelity/run.py` (fetch, pages, render, compare) scores every public template against a reference render, worst first. Look at the pair and the page's `--dump` tree before you guess. Every litehtml patch is marked `Hyperbox:` with the mail that needed it (docs/adr/0022 lists them). A fix goes in litehtml when litehtml is wrong (heights, tables, align, direction), in `html.rs` when the page's CSS can say it, in the container when it is drawing or fonts.
+- **Fidelity**: `tools/fidelity/run.py` (fetch, pages, render, compare) scores every public template against a reference render, worst first. A headless Chrome screenshot of each file in `<work>/html` (800 px wide, scale 1) is a good reference. On a Mac it needs a `timeout` command in `PATH` and Pillow. Look at the pair and the page's `--dump` tree before you guess. Every litehtml patch is marked `Hyperbox:` with the mail that needed it (docs/adr/0022 lists them). A fix goes in litehtml when litehtml is wrong (heights, tables, align, direction), in `html.rs` when the page's CSS can say it, in the container when it is drawing or fonts.
 
 ## The reader
 - A page that leaves the reader is kept while it is near: a card that opens above pushes the pages below far, and each page then loaded cold again when it closed. `MessageStack.farLife` sets how long a far page stays.

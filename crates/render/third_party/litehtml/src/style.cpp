@@ -271,6 +271,7 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	// Hyperbox: the logical paddings (resolved by direction in css_properties).
 	case _padding_inline_start_:
 	case _padding_inline_end_:
+	case __litehtml_list_indent_:
 		return add_length_property(name, val, "", f_length_percentage|f_positive, important);
 
 	// auto | <length-percentage>  https://developer.mozilla.org/en-US/docs/Web/CSS/left
