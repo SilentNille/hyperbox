@@ -95,11 +95,12 @@ CalendarQuickCard {
         repeatForm.untilPicked = repeat.untilPicked ?? false
         place(); open()
     }
-    function begin(key, id) {
+    function begin(key, id, guests = []) {
         calendarKey = key
         requestId = id
         title = ""
-        guestField.reset([])
+        // Without a name the chip shows the address: a sender writes their own name.
+        guestField.reset(guests.map(email => ({ email, name: "", organizer: false })))
         addMeet = false
         allDay = false
         extraDays = 0

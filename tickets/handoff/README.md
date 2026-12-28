@@ -4,8 +4,8 @@ What the first session knew and had not merged. Read only the part for your tick
 
 ## State
 - Done, merged, pushed: T-001 to T-008, T-017, T-018.
-- Built on `chat-next`: T-009, T-010, T-011, T-012, T-013, T-015, T-016.
-- T-014 is next on the branch `chat-next`. All are tested together at the end against `.agent/baseline/`, then merged into `main`.
+- Built on `chat-next`: T-009 to T-016. With them all features of chat mode are built.
+- Left: the final test of `chat-next` against `.agent/baseline/` (each ticket's Log has "To test at the end"), then the merge into `main`. T-019 to T-026 come after it.
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):

@@ -64,6 +64,7 @@ Item {
     signal backClicked()
     signal searchRequested()
     signal readAllRequested()
+    signal eventRequested()
     signal mergeRequested()
     signal separateRequested()
     signal nearEnd()
@@ -231,6 +232,15 @@ Item {
                     // The button goes, and the keys with it.
                     root.focusMessages(Qt.MouseFocusReason)
                 }
+            }
+            IconButton {
+                objectName: "chatEvent"
+                // Somebody who reads mail can be a guest.
+                visible: root.chat !== null && root.chat.section !== "automated" && !root.chat.closed
+                size: "sm"
+                icon.name: "calendar"
+                text: qsTr("New event with this chat")
+                onClicked: root.eventRequested()
             }
             IconButton {
                 objectName: "chatSearch"

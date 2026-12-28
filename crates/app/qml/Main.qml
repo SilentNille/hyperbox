@@ -108,6 +108,8 @@ Window {
         }
         calendarOpen = wantCalendar
         if (!wantCalendar) {
+            // Back before Calendar was ready: a later visit does not start the event of a chat.
+            if (calendarTarget?.chat) calendarTarget = null
             if (afterMailSwitch) {
                 const perform = afterMailSwitch
                 afterMailSwitch = null
@@ -727,19 +729,28 @@ Window {
     // A reminder or a change opens its event card; a cancellation or a summary opens its day;
     // the missed-reminders summary opens today.
     property var calendarTarget: null
-    // `create`: a new event today (the palette's "New event" from Mail or Settings).
-    function openCalendarAt(key, date, create = false) {
+    // `create`: a new event today (the palette's "New event" from Mail or Settings). `chat`: the
+    // { account, guests } of the chat that it is for.
+    function openCalendarAt(key, date, create = false, chat = null) {
         settingsOpen = false
-        calendarTarget = { key: key, date: date, create: create }
+        calendarTarget = { key: key, date: date, create: create, chat: chat }
         requestWorkspace(true)
         showCalendarTarget()
+    }
+    // The chat says at once that its account has no calendar for the event, if that is known.
+    function newEventWith(account, guests) {
+        const missing = calendar.item?.accountsRead ? calendar.item.missingCalendar(account) : ""
+        if (missing === "") return openCalendarAt("", "", true, { account: account, guests: guests })
+        shell.item.compose.showToast({ message: missing, icon: "calendar", action: qsTr("Open Calendar") },
+            () => requestWorkspace(true))
     }
     function showCalendarTarget() {
         if (!calendarTarget || !displayingCalendar) return
         const target = calendarTarget
         calendarTarget = null
         // After the page takes the keys: it makes an event only while it is the active page.
-        if (target.create) Qt.callLater(() => calendar.item?.createOnDate(calendar.item.today))
+        if (target.chat) Qt.callLater(() => calendar.item?.createWith(target.chat.account, target.chat.guests))
+        else if (target.create) Qt.callLater(() => calendar.item?.createOnDate(calendar.item.today))
         else if (target.key) calendar.item.openEvent(target.key, target.date)
         else if (target.date) calendar.item.selectDate(calendar.item.parseDate(target.date))
         else calendar.item.goToday()
@@ -1002,6 +1013,7 @@ Window {
                 calendarPending: window.calendarPending
                 onCalendarRequested: reason => window.requestWorkspace(true, reason)
                 onBookingRequested: view => window.openBookingAt(view)
+                onEventRequested: (account, guests) => window.newEventWith(account, guests)
                 onBookingSetupFromReply: reply => window.openBookingAt("setup", "", reply)
                 onMailRequested: reason => window.requestWorkspace(false, reason)
                 readingVisible: !window.calendarOpen && window.lookingAtMail && !window.settingsOpen && !window.adding

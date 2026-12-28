@@ -397,6 +397,8 @@ AppFrame {
     }
     // Opens "add account" (Main.qml).
     signal calendarRequested(int reason)
+    // A new event in a calendar of `account` with `guests` ([address]), from a chat.
+    signal eventRequested(real account, var guests)
     // A booking page in Calendar ("setup", "new", "bookings", "et:<id>"), from the palette.
     signal bookingRequested(string view)
     // "Set up booking…" in a draft's More menu: `reply` is its first recipient's first name.
@@ -2591,6 +2593,9 @@ AppFrame {
                 Analytics.count("mark_read", "button")
                 for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false)
             }
+            // In a merged chat the one address that its box shows.
+            onEventRequested: root.eventRequested(chat.account,
+                (chat.addresses.length ? root.chatBox.people : chat.to).map(p => p.email))
             onMergeRequested: mergePicker.start(chat)
             onSeparateRequested: root.separateChat(chat)
             onNearEnd: inbox.loadMore()
