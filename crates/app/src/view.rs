@@ -6,6 +6,7 @@ use hyperbox_core::contract::model::{
     Account, Address, Folder, FolderRole, MessageBody, MessageMeta, Timestamp,
 };
 use hyperbox_core::contract::source::DraftMirror;
+use hyperbox_core::names;
 use hyperbox_sync::{OutboxId, OutboxPreview};
 use serde::Serialize;
 
@@ -188,11 +189,11 @@ pub fn message_view(
         } else {
             display_name(&meta.from)
         },
-        sender: meta.from.clone(),
-        to: meta.to.clone(),
-        cc: meta.cc.clone(),
-        bcc: meta.bcc.clone(),
-        reply_to: meta.reply_to.clone(),
+        sender: named(&meta.from),
+        to: meta.to.iter().map(named).collect(),
+        cc: meta.cc.iter().map(named).collect(),
+        bcc: meta.bcc.iter().map(named).collect(),
+        reply_to: meta.reply_to.iter().map(named).collect(),
         can_reply_all: crate::compose::can_reply_all(meta, own),
         can_reply_list: crate::compose::list_address(meta, own).is_some(),
         message_id: meta.message_id.clone(),
@@ -248,9 +249,19 @@ pub fn message_view(
 
 /// A sender as a list row shows it: the name, else the address before the @.
 pub fn display_name(address: &Address) -> String {
-    match &address.name {
-        Some(name) if !name.trim().is_empty() => name.trim().to_string(),
-        _ => local_part(&address.email).to_string(),
+    let name = names::clean(address.name.as_deref().unwrap_or(""));
+    if name.is_empty() {
+        local_part(&address.email).to_string()
+    } else {
+        name
+    }
+}
+
+/// The address with its name as the app shows it.
+fn named(address: &Address) -> Address {
+    Address {
+        name: address.name.as_deref().map(names::clean),
+        email: address.email.clone(),
     }
 }
 
@@ -356,6 +367,25 @@ mod tests {
             name: name.into(),
             role,
         }
+    }
+
+    #[test]
+    fn a_name_has_no_character_that_hides_the_text_beside_it() {
+        let lina = person(
+            Some("Li\u{202E}na\r\nHaddad\u{A0}\u{A0}"),
+            "lina@example.com",
+        );
+        assert_eq!(display_name(&lina), "Lina Haddad");
+        assert_eq!(
+            display_name(&person(Some("\u{2800}"), "lina@example.com")),
+            "lina"
+        );
+        let m = message(lina.clone(), vec![lina], vec![]);
+        let view = reader(&[(m, MessageBody::default())], &account(), &[], &[]);
+        let shown = &view.messages[0];
+        assert_eq!(shown.from, "Lina Haddad");
+        assert_eq!(shown.sender.name.as_deref(), Some("Lina Haddad"));
+        assert_eq!(shown.to[0].name.as_deref(), Some("Lina Haddad"));
     }
 
     #[test]

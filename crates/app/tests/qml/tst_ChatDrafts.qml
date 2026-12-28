@@ -273,12 +273,12 @@ Item {
                 test.chats.save()
             } },
 
-            // A draft that another device sent or deleted: the store loses it with no word from here.
-            { what: "saved for another device", until: () => test.drafts.length === 2 && Object.keys(test.flow.writes).length === 0, then: () => {
+            // A draft that an agent discarded: the store loses it with no word from here.
+            { what: "saved, then lost", until: () => test.drafts.length === 2 && Object.keys(test.flow.writes).length === 0, then: () => {
                 const state = test.chats.states[test.lina]
                 Composer.discardDraft(state.draftId, test.flow.revision(state) + 1)
             } },
-            { what: "it leaves its box, so nobody sends it twice", until: () => test.chats.states[test.lina] === undefined, then: () => {
+            { what: "it leaves its box", until: () => test.chats.states[test.lina] === undefined, then: () => {
                 test.check(test.box.textArea.text === "" && !test.box.canSend && test.flow.toast.message.includes("elsewhere"), "empty, got " + test.box.textArea.text)
                 test.flow.toast.close()
                 test.box.focusText()

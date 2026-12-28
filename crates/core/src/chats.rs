@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::Serialize;
 
 use crate::contract::model::{AccountId, Address, AttachmentInfo, ThreadId, Timestamp};
+use crate::names;
 
 /// What the grouping needs of one Thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +73,8 @@ pub struct Chat {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Person {
+    /// Empty when only the address says who this is: there is no name, it reads as an address, or
+    /// another person of the chat has the same one.
     pub name: String,
     pub email: String,
 }
@@ -79,6 +82,27 @@ pub struct Person {
 /// An address as the grouping compares it.
 fn plain(email: &str) -> String {
     email.trim().to_lowercase()
+}
+
+/// The name as a chat shows it, if it names a person and not an address.
+fn shown(name: &str) -> Option<String> {
+    let name = names::clean(name);
+    (!name.is_empty() && !names::reads_as_address(&name)).then_some(name)
+}
+
+/// The people of one chat, where a name that two of them have names nobody.
+fn apart(people: impl Iterator<Item = Person>) -> Vec<Person> {
+    let mut people: Vec<Person> = people.collect();
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    for p in &people {
+        *seen.entry(p.name.to_lowercase()).or_default() += 1;
+    }
+    for p in &mut people {
+        if seen[&p.name.to_lowercase()] > 1 {
+            p.name.clear();
+        }
+    }
+    people
 }
 
 /// The Threads of every Account by chat.
@@ -166,31 +190,32 @@ impl Book {
         for t in threads {
             let (section, people) = self.place(t);
             let key = key(t.account, section, people.keys());
-            let person = |(email, a): (&String, &&Address)| Person {
-                name: names
-                    .get(&(t.account, email.clone()))
-                    .map_or_else(String::new, |(_, _, name)| (*name).to_owned()),
-                email: a.email.trim().to_owned(),
-            };
-            let chat = chats.entry(key.clone()).or_insert_with(|| Chat {
-                key,
-                account: t.account,
-                section,
-                people: people.iter().map(person).collect(),
-                to: people
-                    .iter()
-                    .filter(|(email, _)| !self.is_mine(email))
-                    .map(person)
-                    .collect(),
-                from: String::new(),
-                date: t.date,
-                unread: 0,
-                snippet: t.snippet.clone(),
-                own: self.is_own(t.account, &t.last_from.email),
-                last: match t.last_from.name.as_deref().map(str::trim) {
-                    Some(name) if !name.is_empty() => name.to_owned(),
-                    _ => t.last_from.email.trim().to_owned(),
-                },
+            let chat = chats.entry(key.clone()).or_insert_with(|| {
+                let people = apart(people.iter().map(|(email, a)| {
+                    Person {
+                        name: names
+                            .get(&(t.account, email.clone()))
+                            .and_then(|(_, _, name)| shown(name))
+                            .unwrap_or_default(),
+                        email: a.email.trim().to_owned(),
+                    }
+                }));
+                let mut to = people.clone();
+                to.retain(|p| !self.is_mine(&p.email));
+                Chat {
+                    key,
+                    account: t.account,
+                    section,
+                    people,
+                    to,
+                    from: String::new(),
+                    date: t.date,
+                    unread: 0,
+                    snippet: t.snippet.clone(),
+                    own: self.is_own(t.account, &t.last_from.email),
+                    last: (t.last_from.name.as_deref().and_then(shown))
+                        .unwrap_or_else(|| t.last_from.email.trim().to_owned()),
+                }
             });
             chat.unread += u32::from(t.unread);
             if chat.from.is_empty() {
@@ -496,6 +521,70 @@ mod tests {
             thread(3, me(), &[a("boss", "lina@example.com")]),
         ]);
         assert_eq!(b.chats()[0].people[0].name, "Lina Haddad");
+    }
+
+    #[test]
+    fn a_name_never_hides_who_a_mail_goes_to() {
+        let named = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+            let people: Vec<Address> = names.iter().map(|(name, email)| a(name, email)).collect();
+            let b = book(vec![thread(1, me(), &people)]);
+            let chat = b.chats().remove(0);
+            assert_eq!(chat.people, chat.to);
+            chat.to.into_iter().map(|p| (p.name, p.email)).collect()
+        };
+        let is = |name: &str, email: &str| (name.to_owned(), email.to_owned());
+        let mallory = "mallory@evil.example.net";
+        assert_eq!(
+            named(&[("\u{202E}Li\u{200B}na\r\nKarim\u{A0}\u{A0}", mallory)]),
+            [is("Lina Karim", mallory)]
+        );
+        // A name that reads as another address: the address alone.
+        for name in [
+            "Lina <lina@example.com>\u{A0}\u{A0}",
+            "lina＠example.com",
+            "\u{2800}",
+        ] {
+            assert_eq!(named(&[(name, mallory)]), [is("", mallory)]);
+        }
+        // Two people with one name, however it is written.
+        assert_eq!(
+            named(&[
+                ("Lina  Haddad", "lina@example.com"),
+                ("lina haddad\u{200E}", mallory),
+                ("Omar", "omar@example.org"),
+            ]),
+            [
+                is("", "lina@example.com"),
+                is("", mallory),
+                is("Omar", "omar@example.org"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_line_of_a_group_names_its_writer_without_a_disguise() {
+        let last = |from: Address| {
+            book(vec![thread(1, from, &[me(), omar()])])
+                .chats()
+                .remove(0)
+                .last
+        };
+        assert_eq!(last(a("Li\u{202E}na\nX", "lina@example.com")), "Lina X");
+        assert_eq!(
+            last(a("Omar <omar@example.org>", "lina@example.com")),
+            "lina@example.com"
+        );
+    }
+
+    #[test]
+    fn a_new_mail_is_from_an_address_of_the_account_of_the_chat() {
+        // My other account is on the mail too, and stands first.
+        let b = book(vec![thread(1, lina(), &[a("", "me@work.example"), me()])]);
+        let chat = &b.chats()[0];
+        assert_eq!((chat.account, chat.from.as_str()), (ME, "ME@example.com"));
+        // Only the other one is: the thread names no address of this account.
+        let b = book(vec![thread(1, lina(), &[a("", "me@work.example")])]);
+        assert_eq!(b.chats()[0].from, "");
     }
 
     #[test]

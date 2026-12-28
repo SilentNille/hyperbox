@@ -28,6 +28,7 @@ pub use contacts::{Contacts, Person};
 use std::collections::HashSet;
 
 use hyperbox_core::contract::model::{Address, Draft, MessageBody, MessageMeta, Timestamp};
+use hyperbox_core::names;
 use serde::{Deserialize, Serialize};
 
 use rich::{QUOTE_STYLE, Rich, escape};
@@ -77,13 +78,10 @@ pub struct Recipient {
 impl Recipient {
     pub fn new(address: &Address, field: Field) -> Self {
         let email = address.email.trim().to_string();
-        let name = address
-            .name
-            .as_deref()
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .unwrap_or(&email)
-            .to_string();
+        let mut name = names::clean(address.name.as_deref().unwrap_or(""));
+        if name.is_empty() {
+            name.clone_from(&email);
+        }
         Self {
             invalid: !valid_address(&email),
             name,
@@ -2001,6 +1999,20 @@ mod tests {
             ("Haddad, Lina", "lina@example.com")
         );
         assert!(Recipient::typed("karim@mansour").invalid);
+    }
+
+    #[test]
+    fn a_recipient_has_no_character_that_hides_the_address() {
+        let named = |name: &str| {
+            let address = Address {
+                name: Some(name.into()),
+                email: " lina@example.com".into(),
+            };
+            Recipient::new(&address, Field::To).name
+        };
+        assert_eq!(named("Li\u{202E}na\nHaddad\u{A0}"), "Lina Haddad");
+        assert_eq!(named("\u{200B}\u{2800}"), "lina@example.com");
+        assert_eq!(named("Haddad, Lina"), "Haddad, Lina");
     }
 
     #[test]

@@ -18,7 +18,9 @@ import "../../../ui/tests/support"
 // (hundreds of chats, at the end of People). The box under the messages: box (the keyboard in it), write
 // (a text), tall (a long one), both (a group), crowd (many people), everyone (all of them open), changed
 // (the chat has other people now), sent (the undo window), after (no undo
-// window; HYPERBOX_DEMO_STATE=send-offline or send-reject: what comes of it).
+// window; HYPERBOX_DEMO_STATE=send-offline or send-reject: what comes of it). With
+// HYPERBOX_DEMO_STATE=send-copy, names that hide an address: disguise (one person), twins (two people
+// with one name), twinsopen (all of them open), twinsreply (the reply to both).
 Item {
     id: test
     readonly property bool busy: true
@@ -43,7 +45,7 @@ Item {
         place.setValue("fullView", false)
         look.sync()
         place.sync()
-        undo.setValue("undoSend", state === "after" ? 0 : 30)
+        undo.setValue("undoSend", state === "after" || disguised ? 0 : 30)
         undo.sync()
         mainLoader.active = true
     }
@@ -54,6 +56,12 @@ Item {
     }
     LayoutAudit { id: audit }
     TestEvent { id: input }
+
+    readonly property var mallory: ({ name: "Lina Haddad <lina.haddad@example.com>" + "\u00A0".repeat(60), email: "mallory@evil.example.net" })
+    readonly property var twins: [{ name: "Lina Haddad", email: "lina.haddad@example.com" }, { name: "Lina Haddad", email: mallory.email }]
+    // Who the mail that starts the chat goes to.
+    readonly property var disguised: state === "disguise" ? [mallory] : state.startsWith("twins") ? twins : null
+    readonly property string disguisedKey: disguised ? "1/p/" + disguised.map(p => p.email).join(",") : ""
 
     property var shell: null
     readonly property var chats: shell?.chatList ?? null
@@ -108,7 +116,7 @@ Item {
         if (state === "box") return
         if (state !== "changed") box.textArea.text = state === "tall" ? Array.from({ length: 40 }, (_, i) => "Line " + (i + 1) + " of a long mail.").join("\n") : note
         box.focusText()
-        if (state === "everyone") box.allPeople = true
+        if (state === "everyone" || state === "twinsopen") box.allPeople = true
         if (state === "sent" || state === "after") box.send()
     }
     property real since: 0
@@ -122,7 +130,21 @@ Item {
                   test.shell = test.main ? test.find(test.main.contentItem, i => i.compose !== undefined && i.openGlobalMore !== undefined) : null
                   return !!test.chats && ["people", "groups", "automated"].every(s => test.chats.sections[s].total > 0)
               }, then: () => test.since = Date.now() },
-            { what: "all mail is in", until: () => test.rested(1200), then: () => { test.since = Date.now(); test.open() } },
+            { what: "all mail is in", until: () => test.rested(1200), then: () => {
+                  test.since = Date.now()
+                  if (!test.disguised) return test.open()
+                  const compose = test.shell.compose
+                  compose.show({ key: compose.nextKey++, draftId: Composer.newDraftId(), thread: -1, kind: "new", message: -1,
+                                 account: 1, from: "sam@example.com", replies: { reply: [], replyAll: [] }, subject: "Lunch", text: "Are you there?",
+                                 recipients: test.disguised.map(p => Object.assign({ field: "to", invalid: false }, p)) })
+              } },
+            { what: "a mail to them", until: () => !test.disguised || test.shell.compose.sheet.opened, then: () => { if (test.disguised) test.shell.compose.sheet.send() } },
+            { what: "it left", until: () => !test.disguised || !test.shell.compose.sheet.visible && test.shell.compose.sends.records.every(r => r.phase === "sent"),
+              then: () => { if (test.disguised) MailService.retry() } },
+            { what: "their chat", until: () => !test.disguised || test.chats.book.has(test.disguisedKey), then: () => {
+                  test.since = Date.now()
+                  if (test.disguised) test.shell.openChat(test.disguisedKey)
+              } },
             { what: "the state", until: () => test.rested(700), then: () => {
                   test.since = Date.now()
                   const messages = test.shell.chatPane?.listView
@@ -152,7 +174,11 @@ Item {
                   else if (test.state === "focus") {
                       test.chats.focusCurrent()
                       input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
-                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after"].includes(test.state)) test.write()
+                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after", "disguise", "twins", "twinsopen"].includes(test.state)) test.write()
+                  else if (test.state === "twinsreply") {
+                      test.shell.chatPane.threadOpened(0)
+                      Qt.callLater(() => test.shell.compose.reply(true))
+                  }
                   else if (test.state === "many") test.chats.listView.contentY = 3300
               } },
             { what: "at rest", until: () => test.rested(test.pause), then: () => {

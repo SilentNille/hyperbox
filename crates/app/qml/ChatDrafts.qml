@@ -222,8 +222,9 @@ Item {
             root.settleChat()
         }
     }
-    // A draft that was sent or deleted elsewhere (another device, an agent) goes from its box too:
-    // sending it here would send it twice. Words written since then stay, as a new draft.
+    // A draft that the store on this device lost with no word from here (an agent discarded it) goes
+    // from its box too. Words written since then stay, as a new draft. It does not cover another
+    // device that sends the server's copy: the store keeps the local draft then, and so does the box.
     function settleDraft(key) {
         const state = states[key]
         const was = gone[state.draftId]

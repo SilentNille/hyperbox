@@ -9,6 +9,7 @@ pub mod folder_names;
 pub mod gmail_search;
 pub mod ipc;
 pub mod mail;
+pub mod names;
 pub mod private_fs;
 pub mod profile;
 

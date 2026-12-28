@@ -76,6 +76,9 @@ ColumnLayout {
         if (recipients.some(r => r.field === "cc")) ccShown = true
         if (recipients.some(r => r.field === "bcc")) bccShown = true
     }
+    // Chat mode: a chip shows the address when its name does not say who it is (Format.whoLabels).
+    property bool tellApart: false
+    readonly property var labels: tellApart ? Format.whoLabels(recipients) : []
     onSuggestionsChanged: {
         activeSuggestion = 0
         suggestionsDismissed = false
@@ -122,7 +125,7 @@ ColumnLayout {
                     required property int modelData
                     readonly property var person: fields.recipients[modelData]
                     width: Math.min(implicitWidth, line.width)
-                    name: person?.name || person?.email || ""
+                    name: (fields.tellApart ? fields.labels[modelData] : person?.name || person?.email) ?? ""
                     invalid: person?.invalid ?? false
                     external: !invalid && fields.externalEmails.includes((person?.email ?? "").toLowerCase())
                     selected: modelData === fields.selectedRecipient

@@ -804,7 +804,6 @@ AppFrame {
             if (root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = thread
         }
         defaultReplyAll: root.replyAllFirst
-        keepsReplies: root.chatMode
         editorSettings: root.editorSettings
         onEditorSettingsRequested: root.editorSettingsRequested()
         internalDomains: {

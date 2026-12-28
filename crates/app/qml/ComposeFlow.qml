@@ -195,7 +195,7 @@ Item {
     readonly property var replyLine: replying ? null
         : closedReply && inThread(closedReply.message)
             ? { message: closedReply.message, mode: closedReply.kind, text: closedReply.text,
-                to: closedReply.recipients.filter(r => r.field !== "bcc").map(r => r.name),
+                to: (visible => chats.on ? Format.whoLabels(visible) : visible.map(r => r.name))(closedReply.recipients.filter(r => r.field !== "bcc")),
                 saved: savedDraft(closedReply.draftId)?.updated ?? 0 }
         : storedReply ? { message: storedReply.message, mode: storedReply.kind, text: storedReply.snippet, to: storedReply.to,
                           saved: storedReply.updated }
@@ -589,7 +589,7 @@ Item {
     // Chat mode, where the default reply changes with the chat (docs/adr/0031): R and the reply bar
     // go to the reply that is there, with its own mode and people, and a reply out of sight never
     // gets more people.
-    property bool keepsReplies: false
+    readonly property bool keepsReplies: chats.on
     // The message that a key answers: with a box open its own, so no key takes its text to others.
     function answered() {
         return keepsReplies && replyState && inThread(replyState.message) ? replyState.message : keyTarget()
@@ -1551,6 +1551,9 @@ Item {
     }
     Binding { target: sheet.recipientEditor; property: "externalEmails"; value: flow.externalOf(flow.sheetState) }
     Binding { target: flow.replyEditor?.recipientEditor ?? null; property: "externalEmails"; value: flow.externalOf(flow.replyState) }
+    // Chat mode names who a mail goes to in every composer.
+    Binding { target: sheet.recipientEditor; property: "tellApart"; value: flow.chats.on }
+    Binding { target: flow.replyEditor?.recipientEditor ?? null; property: "tellApart"; value: flow.chats.on }
     // Cancel if someone replies: in a reply only.
     Binding { target: sheet.sendButton; property: "canCancelOnReply"; value: flow.isReply(flow.sheetState?.kind) }
     Binding { target: flow.replyEditor?.sendButton ?? null; property: "canCancelOnReply"; value: flow.isReply(flow.replyState?.kind) }
@@ -3052,6 +3055,7 @@ Item {
             form.onSendLaterChosen: when => flow.send(flow.fieldsOf(w), { at: when, via: "compose_window" })
             form.sendButton.canCancelOnReply: flow.isReply(w.state?.kind)
             form.recipientEditor.externalEmails: flow.externalOf(w.state)
+            form.recipientEditor.tellApart: flow.chats.on
             form.onSendAndArchiveClicked: flow.send(flow.fieldsOf(w), { archive: true, via: "compose_window" })
             form.onDiscardClicked: {
                 const state = flow.fieldsOf(w)

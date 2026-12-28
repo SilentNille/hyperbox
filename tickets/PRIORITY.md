@@ -32,3 +32,4 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 23 | T-023 | Settings choices follow a change from elsewhere | P2 | Low | S | T-004 | Found while T-004 was tested. |
 | 24 | T-024 | Three flaky QML tests | P2 | Low | S | T-018 | Found while T-004 was checked. |
 | 25 | T-025 | Flaky warning in tst_ChatList | P2 | Low | S | T-005 | Found while T-006 was checked. |
+| 26 | T-026 | A draft that another device sent can be sent again | P1 | High | M | T-008 | The people get the mail twice. In Classic too. |

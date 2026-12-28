@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use hyperbox_avatars::BookAddress;
+use hyperbox_core::names;
 use hyperbox_store::Correspondent;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use serde::Serialize;
@@ -197,6 +198,7 @@ impl Contacts {
 
 impl Person {
     fn new(name: &str, email: &str, rank: Rank) -> Self {
+        let name = &names::clean(name);
         let folded = fold(email);
         let (local, domain) = folded.rsplit_once('@').unwrap_or((&folded, ""));
         let pieces = |whole: &str, separators: &[char]| -> Vec<String> {
@@ -458,6 +460,24 @@ mod tests {
         assert!(
             c.suggest("me@", &[], 10).is_empty(),
             "own addresses from the book too"
+        );
+    }
+
+    #[test]
+    fn a_label_has_no_character_that_hides_the_address() {
+        let rows = [
+            row("Ol\u{202E}ga\u{A0}\nK", "olga@example.net", 2, 1, 0),
+            row("\u{2800}", "nobody@example.net", 1, 9, 0),
+        ];
+        let c = contacts(&rows, &[]);
+        let shown: Vec<_> = c
+            .top(2)
+            .iter()
+            .map(|p| (p.label.as_str(), p.hint.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [("Olga K", "olga@example.net"), ("nobody@example.net", "")]
         );
     }
 

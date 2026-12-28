@@ -45,7 +45,9 @@ Item {
     readonly property alias textArea: area
     readonly property alias subjectField: subject
 
-    function named(person) { return person.name === person.email ? person.email : person.name + " <" + person.email + ">" }
+    // The names that say who the people are, else their addresses.
+    readonly property var labels: Format.whoLabels(people)
+    function named(i) { return labels[i] === people[i].email ? labels[i] : people[i].email + " (" + labels[i] + ")" }
     function focusText(reason = Qt.OtherFocusReason) {
         area.forceActiveFocus(reason)
         area.cursorPosition = area.length
@@ -93,6 +95,35 @@ Item {
     }
     // The keys go to the messages while the mail is on its way, as from a reply: Z takes it back.
     onSendingChanged: if (sending && holdsFocus) exited(Qt.OtherFocusReason)
+
+    // A person that a mail goes to: the address in full, then the name in the room that is left.
+    component PersonLine: RowLayout {
+        id: person
+        required property int index
+        property string pattern: "%1"
+        property color color: Theme.fgMuted
+        readonly property string email: root.people[index]?.email ?? ""
+        spacing: 6
+        Label {
+            objectName: "chatAddress"
+            Layout.fillWidth: true
+            Layout.minimumWidth: Math.min(Math.ceil(implicitWidth), person.width)
+            Layout.maximumWidth: Math.ceil(implicitWidth)
+            style: Theme.text.caption
+            color: person.color
+            wrapMode: Text.WrapAnywhere
+            text: person.pattern.arg(person.email)
+        }
+        Label {
+            objectName: "chatName"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            style: Theme.text.caption
+            color: Theme.fgSubtle
+            elide: Text.ElideRight
+            text: root.labels[person.index] === person.email ? "" : root.labels[person.index] ?? ""
+        }
+    }
 
     KeyAction { action: "compose.send"; enabled: root.focused && root.canSend; onActivated: root.send() }
     KeyAction { action: "compose.popOut"; enabled: root.focused && !root.sending; onActivated: root.drafts.openFull(root.chat) }
@@ -169,20 +200,32 @@ Item {
                         focusPolicy: more ? Qt.TabFocus : Qt.NoFocus
                         hoverEnabled: more
                         onClicked: if (more) root.allPeople = !root.allPeople
-                        Accessible.name: qsTr("To %1").arg(root.people.map(root.named).join(", "))
+                        Accessible.name: qsTr("To %1").arg(root.people.map((p, i) => root.named(i)).join(", "))
                         contentItem: RowLayout {
                             id: line
                             spacing: 4
+                            PersonLine {
+                                visible: !to.more
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                index: 0
+                                pattern: qsTr("To %1")
+                            }
+                            // The addresses first, so no name takes their room.
                             Label {
                                 objectName: "chatToText"
+                                visible: to.more
+                                readonly property var addresses: root.labels.filter((label, i) => label === root.people[i].email)
+                                readonly property var names: root.labels.filter((label, i) => label !== root.people[i].email)
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                 style: Theme.text.caption
                                 color: to.hovered ? Theme.fg : Theme.fgMuted
                                 elide: Text.ElideRight
-                                text: !to.more ? qsTr("To %1").arg(root.people.map(root.named).join(""))
-                                    : qsTr("To %1 people: %2").arg(root.people.length).arg(root.people.map(p => p.name).join(", "))
+                                wrapMode: addresses.length ? Text.Wrap : Text.NoWrap
+                                maximumLineCount: addresses.length ? 3 : 1
+                                text: qsTr("To %1 people: %2").arg(root.people.length).arg(addresses.concat(names).join(", "))
                             }
                             Icon {
                                 visible: to.more
@@ -191,7 +234,7 @@ Item {
                                 size: 12
                                 color: to.hovered ? Theme.fg : Theme.fgMuted
                             }
-                            Item { Layout.fillWidth: true }
+                            Item { visible: to.more; Layout.fillWidth: true }
                         }
                         background: Item {
                             FocusRing { visible: to.visualFocus; radius: Theme.radiusSm }
@@ -204,16 +247,17 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.min(contentHeight, 120)
                         contentWidth: width
-                        contentHeight: names.implicitHeight
+                        contentHeight: list.implicitHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
-                        Label {
-                            id: names
+                        ColumnLayout {
+                            id: list
                             width: everyone.width
-                            style: Theme.text.caption
-                            color: Theme.fgMuted
-                            wrapMode: Text.Wrap
-                            text: root.people.map(root.named).join("\n")
+                            spacing: 2
+                            Repeater {
+                                model: root.allPeople ? root.people.length : 0
+                                delegate: PersonLine { Layout.fillWidth: true }
+                            }
                         }
                         WheelScroller { flickable: everyone }
                         T.ScrollBar.vertical: ScrollBar {}
@@ -331,7 +375,7 @@ Item {
                                 color: Theme.fgSubtle
                                 elide: Text.ElideRight
                                 text: root.people.length > 1 ? qsTr("New mail to %1 people").arg(root.people.length)
-                                    : qsTr("New mail to %1").arg(root.people[0]?.name ?? "")
+                                    : qsTr("New mail to %1").arg(root.labels[0] ?? "")
                                 Accessible.ignored: true
                             }
                         }
