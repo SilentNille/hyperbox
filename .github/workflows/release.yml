@@ -43,6 +43,8 @@ env:
   CARGO_INCREMENTAL: "0"
 jobs:
   prepare:
+    # A fork gets the original's v* tags with its clone: pushing them must not start a release.
+    if: github.repository == 'daedlock/hyperbox'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
