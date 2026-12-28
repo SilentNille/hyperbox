@@ -69,11 +69,11 @@ Item {
         states = next
         edited(way.key)
     }
-    // The other texts of a merged chat do not come to its box in the place of `state`, which is
-    // done: the next letters would go in them. They stay drafts, and show when the chat opens again.
+    // The other texts of a chat (of a merged one, or of one that was) do not come to its box in the
+    // place of `state`, which is done: the next letters would go in them. They stay drafts, and show
+    // when the chat opens again.
     property var aside: ({})
     function setAside(chat, state) {
-        if (keysOf(chat).length < 2) return
         const next = Object.assign({}, aside)
         for (const key of keysOf(chat)) {
             const other = states[key]
