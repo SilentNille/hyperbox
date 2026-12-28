@@ -360,11 +360,13 @@ Item {
                     }
                     placedHeight = height
                     contentY = edge - height
-                    if (chosen && !back) Qt.callLater(showChosen, from)
+                    if (chosen && !back) Qt.callLater(showChosen, from, edge)
                 }
-                function showChosen(from) {
+                function showChosen(from, at) {
+                    // Another width placed the messages anew since then: `from` is no place of theirs.
+                    const same = Math.abs(edge - at) < 1
                     root.reveal(currentIndex)
-                    moved = from !== edge ? { from, to: edge } : null
+                    moved = same && from !== edge ? { from, to: edge } : null
                 }
                 onActiveFocusChanged: {
                     keyed = activeFocus && !quiet
