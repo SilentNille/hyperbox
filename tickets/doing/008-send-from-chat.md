@@ -37,7 +37,7 @@ The box under the chat sends a new email to the chat's people from the chat's ac
 - **Reply-To is not used.** The mail goes to the From address that the chat shows, never to an address the person did not see.
 - The mail is from the account's address that the newest thread of the chat names, else the account's own address.
 - No subject: the first line with text, at most 78 characters. The box shows it before Send. Undo gives the subject field back as it was.
-- A box text is a normal draft that names its chat (`chat`). Opened in the sheet or a window it leaves the box. Sent or deleted elsewhere it leaves the box; words written since then stay as a new draft.
+- A box text is a normal draft that names its chat (`chat`). Opened in the sheet or a window it leaves the box. When the store on this device loses it (an agent discarded it) it leaves the box; words written since then stay as a new draft. A draft that another device sent stays here and can be sent again: T-026.
 - A chat that is gone leaves its text in Drafts, with a toast that opens it. When the account goes, the text on show opens in the sheet with no From.
 
 **Faults found by the tests**
@@ -56,9 +56,28 @@ The box under the chat sends a new email to the chat's people from the chat's ac
 
 **Open**
 - A sent mail shows in the chat only when the server's copy is there. Until then the pill and the Outbox show it (T-009).
-- The To line of a group names the people; a click opens the list with every address. Two people with the same name look the same until then.
+- The To line of a group names the people; a click opens the list with every address. Names that only look alike (a Cyrillic letter in a Latin name) are not found: the list shows the addresses.
+- Two chats with two people of the same name have the same name in the chat list. The head and the box show the address.
 - Two chats with the same person in two accounts look alike but for the account line and the From in the box.
 - `notifications@`, `postmaster@` and `bounces@` count as no-reply, as in the rule for automated mail.
 - When an account goes, the texts of its other chats go with its drafts, as other drafts do.
 - A thread in its own window keeps the reply setting, in a group too.
 - The box has no files, formats, spelling or Send later. The button beside Send opens the full composer with the same text and people.
+
+**Review: "do not merge yet", five findings**
+1. *A private reply came back as a reply to all.* In Chat, R and the main reply button now open the reply that is there (open, closed or saved) with its own mode and people (`ComposeFlow.heldReply`, `heldTo`). Any other way (Shift+R, a message's Reply all, a thread in its own window) opens a hidden reply as it is when the new mode has more people (`reopened`); fewer people is allowed, so Shift+R still makes a reply to all private. On the open box, Reply all of a message and the mode switch add people, and the box shows them. No key takes an open text to another message (`answered`). The palette has no reply command. Classic switches as before. Test: `tst_ChatReply` (open, Esc, saved, restart, another message, a forward, full view, Send and Undo, a thread in its own window, Classic). It failed at 8 places before the fix.
+   - Found by it: a compose window did not save a change of the mode or of the people alone, so a reply made private there and closed came back to everyone. The sheet and the reply box did save it. One line, for Classic too.
+2. *A name could hide the address.* `core/names.rs` takes control characters, line breaks, direction marks and characters of no width out of names. It is used for chats, recipients, suggestions and message views; names without such characters stay as they are in Classic. Chat mode shows the address in place of a name that has "@", "<" or ">", or that two people have (`Book`, `Format.whoLabels`): in the box, its list of all people, the hint, the head, the chat list, the reply chips and the line of a closed reply. In the box the address of one person comes first and wraps, never cut; the name takes the room that is left. In a group the addresses come before the names. Names in a list lose their commas. Tests: `tst_ChatNames` at 1440, 700 and the smallest width, 3 in `names.rs`, 2 in `chats.rs`, 4 in the app crate.
+3. *Text.* The ADR, the comment and this log said that a draft sent on another device leaves the box. Corrected; T-026 has the steps.
+4. *Undo crossed chats.* The fields forget their undo steps when the chat or the mail changes. Test: `tst_ChatDrafts` (both empty, one empty, both with a text, after Send, body and subject). 25 checks failed before the fix.
+5. *Test gap.* `a_new_mail_is_from_an_address_of_the_account_of_the_chat` fails when `from` takes any account's address.
+
+Decision for the owner to know: a name such as "Kevin @ Linear" shows as the address in chats.
+
+Checks after the fixes:
+- fmt passed. clippy passed on the workspace with T-019's `collapsible_if` allowed and without its broken example.
+- Rust, the workspace without the QML runner: 3435 run, 3431 passed, 4 failed. All four are in T-019.
+- QML, full run: 382 run, 378 passed, 4 failed: the quarantined `ComposeCcBcc`, `SettingsSending` and `ThreadFold` (T-018), and `ReaderWindow` at step 7, the flaky step in T-024. It failed 3 of 6 runs alone.
+- Classic, `LayoutsApp`: byte-equal, dark and light.
+- 22 deliberate breaks in QML: 21 seen to fail. The last one only changes where a long line breaks.
+- Capture looked at: a disguised name in the narrowest window, light (`.agent/captures/008/disguise-light-classic-640x700.png`, not in git).
