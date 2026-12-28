@@ -195,6 +195,11 @@ Item {
                 test.holds(test.lina, "For Lina", "undone")
                 test.check(test.box.subjectField.text === "", "no subject of its own, got " + test.box.subjectField.text)
                 test.check(test.text(test.omar) === "For Omar", "the other text stays")
+                test.box.subjectField.forceActiveFocus()
+                test.type("Old")
+                test.box.subjectField.selectAll()
+                test.key(Qt.Key_Backspace)
+                test.box.focusText()
                 // Ctrl Enter twice.
                 test.key(Qt.Key_Return, Qt.ControlModifier)
                 test.key(Qt.Key_Return, Qt.ControlModifier)

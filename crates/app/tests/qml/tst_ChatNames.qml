@@ -124,7 +124,7 @@ Item {
         ]
     }
     function lookSteps(chat) {
-        return [].concat(...[1440, 700].map(width => [
+        return [].concat(...[1440, 700, 480].map(width => [
             { what: "a width", then: () => {
                 test.window.width = width
                 test.shell.openChat(test.keyOf(chat))
@@ -167,8 +167,21 @@ Item {
                 test.check(JSON.stringify(test.flow.replyLine.to.slice().sort()) === JSON.stringify(["lina.haddad@example.com", test.twin]), "its line, got " + test.flow.replyLine.to)
                 test.key(Qt.Key_R)
             } },
+            { what: "again", until: () => test.flow.replying, then: () => {
+                test.flow.discardReply()
+                test.shell.openChat(test.keyOf(test.chats[0]))
+            } },
+            { what: "a name that reads as an address", until: () => test.shows(test.chats[0]) && test.pane.listView.count > 0, then: () => test.pane.threadOpened(0) },
+            { what: "its thread", until: () => test.shell.thread !== null && test.shell.thread.subject === "To 0" && test.flow.message >= 0, then: () => {
+                test.shell.focusList()
+                test.key(Qt.Key_R)
+            } },
             // Classic shows the names, as it always did.
-            { what: "again", until: () => test.flow.replying, then: () => test.shell.chatMode = false },
+            { what: "R there", until: () => test.flow.replying, then: () => {
+                const chips = test.chipsOf(test.flow.replyEditor)
+                test.check(chips.length === 1 && chips[0] === test.mallory, "the chip, got " + chips)
+                test.shell.chatMode = false
+            } },
             { what: "Classic", until: () => !test.shell.chatsShown, then: () => {
                 const chips = test.flow.replyEditor.recipientEditor.recipients.map(r => r.name)
                 test.check(!test.flow.replyEditor.recipientEditor.tellApart && !test.flow.sheet.recipientEditor.tellApart, "chips with names, got " + chips)

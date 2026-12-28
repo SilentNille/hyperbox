@@ -257,6 +257,16 @@ pub fn display_name(address: &Address) -> String {
     }
 }
 
+/// A sender as a chat shows it: never one person's address as the name of another.
+pub fn chat_name(address: &Address) -> String {
+    let name = display_name(address);
+    if names::reads_as_address(&name) {
+        address.email.trim().to_string()
+    } else {
+        name
+    }
+}
+
 /// The address with its name as the app shows it.
 fn named(address: &Address) -> Address {
     Address {
@@ -386,6 +396,17 @@ mod tests {
         assert_eq!(shown.from, "Lina Haddad");
         assert_eq!(shown.sender.name.as_deref(), Some("Lina Haddad"));
         assert_eq!(shown.to[0].name.as_deref(), Some("Lina Haddad"));
+    }
+
+    #[test]
+    fn a_chat_shows_no_address_as_the_name_of_another_person() {
+        let named = |name| chat_name(&person(Some(name), "mallory@evil.example.net"));
+        assert_eq!(
+            named("Lina <lina@example.com>\u{A0}"),
+            "mallory@evil.example.net"
+        );
+        assert_eq!(named("lina@example.com"), "mallory@evil.example.net");
+        assert_eq!(named("Lina Haddad"), "Lina Haddad");
     }
 
     #[test]

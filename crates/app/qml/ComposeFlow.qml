@@ -2972,6 +2972,8 @@ Item {
             // Its toast fades out before the window hides.
             property bool leaving: false
             closing: flow.quitting
+            // As for the sheet and the reply: other people or another mode alone are saved too.
+            onStateChanged: if (state) writer.edit()
             onCloseRequested: flow.closeWindow(w)
             pills.flow: flow
             DraftWriter { id: writer; host: w }

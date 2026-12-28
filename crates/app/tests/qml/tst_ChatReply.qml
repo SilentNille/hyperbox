@@ -198,6 +198,21 @@ Item {
             { what: "R on a saved reply", until: () => test.flow.replying, then: () => {
                 test.isPrivate("saved")
                 test.close()
+                test.check(test.flow.mayQuit(), "saved once more")
+                test.window.destroy()
+                test.window = null
+            } },
+            { what: "gone again", until: () => test.window === null, then: () => {
+                test.window = appWindow.createObject(test)
+                test.window.requestActivate()
+            } },
+            { what: "another window", until: () => test.shell?.chatList?.sections.groups.total > 1, then: () => test.shell.openChat(test.pair) },
+            { what: "the group once more", until: () => test.shows(test.pair) && test.shell.chatPane.listView.count > 0, then: () => test.shell.chatPane.threadOpened(0) },
+            { what: "the saved reply again", until: () => test.window.active && test.shell.thread !== null && test.flow.storedReply !== null,
+              then: () => test.shell.messageStack.composeRequested("replyAll", test.message) },
+            { what: "Reply all of the message on a saved reply", until: () => test.flow.replying, then: () => {
+                test.isPrivate("Reply all, saved")
+                test.close()
                 // A thread in a window of its own, with Reply all as the setting.
                 test.check(test.flow.mayQuit(), "saved again")
                 composeFile.setValue("defaultReply", "replyAll")
@@ -212,6 +227,47 @@ Item {
                 const state = test.flow.windows[0].state
                 test.check(state.kind === "reply" && test.emails(state) === test.one, "a reply to one person, got " + test.emails(state))
                 test.flow.windows[0].close()
+            } },
+            { what: "it is closed", until: () => test.flow.windows.length === 0 && test.saved(),
+              then: () => test.reader.pane.stack.composeRequested("replyAll", test.message) },
+            { what: "Reply all there", until: () => test.flow.windows.length === 1, then: () => {
+                const state = test.flow.windows[0].state
+                test.check(state.kind === "reply" && test.emails(state) === test.one, "still one person, got " + test.emails(state))
+                test.flow.windows[0].close()
+            } },
+            { what: "closed too", until: () => test.flow.windows.length === 0 && test.saved(), then: () => test.flow.open("reply", test.message) },
+            { what: "the text in the main window or its own", until: () => test.flow.replying || test.flow.windows.length === 1, then: () => {
+                if (test.flow.windows.length) return
+                test.reader.pane.stack.composeRequested("replyAll", test.message)
+            } },
+            { what: "Reply all there of the box here", until: () => test.flow.windows.length === 1, then: () => {
+                const state = test.flow.windows[0].state
+                test.check(state.kind === "reply" && test.emails(state) === test.one, "the box keeps its person, got " + test.emails(state))
+                test.flow.windows[0].close()
+            } },
+            { what: "closed once more", until: () => test.flow.windows.length === 0 && test.saved(), then: () => test.flow.open("reply", test.message) },
+            { what: "here again", until: () => test.flow.replying, then: () => {
+                test.flow.closeReply()
+                test.check(test.flow.closedReply !== null, "a closed reply here")
+                test.reader.pane.stack.composeRequested("replyAll", test.message)
+            } },
+            { what: "Reply all there of the closed one", until: () => test.flow.windows.length === 1, then: () => {
+                const win = test.flow.windows[0]
+                test.check(win.state.kind === "reply" && test.emails(win.state) === test.one, "the closed one keeps its person, got " + test.emails(win.state))
+                // A reply to all stays one where the setting is Reply.
+                test.flow.switchMode(win, "replyAll")
+                test.check(test.emails(win.state) === test.both, "the switch in its window adds the others")
+                win.close()
+                test.shell.defaultReplyAll = false
+                test.reader.requestActivate()
+            } },
+            { what: "a reply to all", until: () => test.flow.windows.length === 0 && test.saved() && test.reader.active, then: () => test.key(Qt.Key_R) },
+            { what: "R there on a reply to all", until: () => test.flow.windows.length === 1, then: () => {
+                const win = test.flow.windows[0]
+                test.check(win.state.kind === "replyAll" && test.emails(win.state) === test.both, "it stays one, got " + test.emails(win.state))
+                test.flow.switchMode(win, "reply")
+                win.close()
+                test.shell.defaultReplyAll = true
                 test.reader.close()
             } },
 
@@ -224,15 +280,17 @@ Item {
                 test.shell.messageStack.forceActiveFocus()
                 test.flow.replyByKey(false)
             } },
-            { what: "R in Classic", until: () => test.flow.replying, then: () => {
-                test.check(test.flow.replyState.kind === "replyAll" && test.emails(test.flow.replyState) === test.both, "the setting, got " + test.emails(test.flow.replyState))
-                test.flow.discardReply()
+            // A draft last written in a window opens in one.
+            { what: "R in Classic", until: () => test.flow.windows.length === 1, then: () => {
+                const state = test.flow.windows[0].state
+                test.check(state.kind === "replyAll" && test.emails(state) === test.both, "the setting, got " + test.emails(state))
+                test.flow.windows[0].close()
                 look.setValue("mailView", undefined)
                 composeFile.setValue("undoSend", undefined)
                 composeFile.setValue("defaultReply", undefined)
                 test.flow.toast.close()
             } },
-            { what: "at rest", until: () => !test.flow.toast.visible },
+            { what: "at rest", until: () => !test.flow.toast.visible && test.flow.windows.length === 0 },
         ]
     }
 }

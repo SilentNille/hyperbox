@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 
 use cxx_qt_lib::{QString, QVariant};
 use hyperbox_core::contract::model::{AccountId, AttachmentInfo, ThreadId, ThreadRow};
-use hyperbox_core::names;
 
 use super::selection;
 use crate::compose::sender::own_addresses;
@@ -207,10 +206,7 @@ pub(super) async fn add_openers(
                 from: if own {
                     "You".into()
                 } else {
-                    // A chat never shows one person's address as the name of another.
-                    Some(view::display_name(&o.from))
-                        .filter(|name| !names::reads_as_address(name))
-                        .unwrap_or_else(|| o.from.email.trim().to_owned())
+                    view::chat_name(&o.from)
                 },
                 email: o.from.email,
                 date: o.date,
