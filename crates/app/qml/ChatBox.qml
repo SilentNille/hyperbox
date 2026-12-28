@@ -53,6 +53,8 @@ Item {
 
     // The chat whose text the fields hold. A key pressed as the chat changes goes to that one.
     property var held: null
+    // The key of the composition whose text they hold (`state.key`), null with nothing written.
+    property var heldText: null
     property bool filling: false
     property bool writing: false
     onChatChanged: follow()
@@ -60,13 +62,21 @@ Item {
     Component.onCompleted: follow()
     function follow() {
         if (writing) return
-        if (held?.key !== chat?.key) {
+        const other = held?.key !== chat?.key
+        if (other) {
             // Letters that an input method still composes are the old chat's.
             if (area.preeditText !== "") Qt.inputMethod.commit()
             allPeople = false
         }
-        held = chat
         filling = true
+        if (other || heldText !== (state?.key ?? null)) {
+            // A field forgets its undo steps only when its text changes: no undo may bring back the
+            // words of another chat or of another mail.
+            area.text = (state?.text ?? "") + " "
+            subject.text = (state?.subject ?? "") + " "
+        }
+        held = chat
+        heldText = state?.key ?? null
         area.text = state?.text ?? ""
         subject.text = state?.subject ?? ""
         filling = false
@@ -76,6 +86,7 @@ Item {
         writing = true
         drafts.write(held, { text: area.text, subject: subject.text })
         writing = false
+        heldText = state?.key ?? null
     }
     function send() {
         if (canSend) drafts.send(chat.key)

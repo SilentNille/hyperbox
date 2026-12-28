@@ -69,6 +69,27 @@ Item {
         check(same(box.people.map(p => p.email), people), what + ": the people, got " + JSON.stringify(box.people))
         check(String(box.message.account) === chat.split("/")[0], what + ": the account, got " + box.message.account)
     }
+    // Types in both fields and deletes it all by hand.
+    function eraseAll(words) {
+        for (const field of [box.textArea, box.subjectField]) {
+            field.forceActiveFocus()
+            type(words)
+            field.selectAll()
+            key(Qt.Key_Backspace)
+        }
+        check(chats.states[shell.chat.key] === undefined, "nothing is held")
+    }
+    // Undo and redo in both fields bring nothing back.
+    function noUndo(words, subject, what) {
+        for (const field of [box.textArea, box.subjectField]) {
+            field.forceActiveFocus()
+            for (const modifiers of [Qt.ControlModifier, Qt.ControlModifier, Qt.ControlModifier | Qt.ShiftModifier]) {
+                key(Qt.Key_Z, modifiers)
+                check(box.textArea.text === words && box.subjectField.text === subject,
+                      what + ": undo brings nothing, got " + box.textArea.text + " | " + box.subjectField.text)
+            }
+        }
+    }
     function settled() { return flow.sends.records.length === 0 && outbox.length === 0 }
     function sheetText() { return sheet.bodyEditor.getText(0, sheet.bodyEditor.length) }
     function emails(state) { return state.recipients.map(r => r.email).sort().join() }
@@ -113,6 +134,46 @@ Item {
                            "Esc goes to the messages, the text stays")
             } },
 
+            // The undo of the fields never crosses chats: both empty, both with a text, and after a send.
+            { what: "a text that is deleted again", then: () => {
+                test.eraseAll("Only for Lina")
+                test.shell.openChat(test.omar)
+            } },
+            { what: "a text after an empty chat", until: () => test.shows(test.omar), then: () => {
+                test.noUndo("For Omar", "", "after an empty chat")
+                test.eraseAll("Only for Omar")
+                test.shell.openChat(test.lina)
+            } },
+            { what: "an empty chat after an empty chat", until: () => test.shows(test.lina), then: () => {
+                test.noUndo("", "", "both are empty")
+                test.shell.openChat(test.omar)
+            } },
+            { what: "a text in one", until: () => test.shows(test.omar), then: () => {
+                test.noUndo("", "", "both are empty again")
+                test.box.focusText()
+                test.type("For Omar")
+                test.box.subjectField.forceActiveFocus()
+                test.type("Omar")
+                test.shell.openChat(test.lina)
+            } },
+            { what: "an empty chat after a text", until: () => test.shows(test.lina), then: () => {
+                test.noUndo("", "", "after a text")
+                test.box.focusText()
+                test.type("For Lina")
+                test.shell.openChat(test.omar)
+            } },
+            { what: "a text after a text", until: () => test.shows(test.omar), then: () => {
+                test.noUndo("For Omar", "Omar", "both have a text")
+                // In one chat the undo works.
+                test.box.focusText()
+                test.type("!")
+                test.box.textArea.undo()
+                test.check(test.box.textArea.text === "For Omar", "undo in the chat, got " + test.box.textArea.text)
+                test.box.subjectField.clear()
+                test.shell.openChat(test.lina)
+            } },
+            { what: "and back", until: () => test.shows(test.lina), then: () => test.noUndo("For Lina", "", "back") },
+
             // A switch before the ack, a double Send, and Undo from the other chat.
             { what: "sent, and another chat in the same turn", then: () => {
                 test.box.focusText()
@@ -125,6 +186,7 @@ Item {
             } },
             { what: "the Outbox has it", until: () => test.shows(test.omar) && test.outbox.length === 1 && test.chats.states[test.lina] === undefined, then: () => {
                 test.holds(test.omar, "For Omar", "the other chat")
+                test.noUndo("For Omar", "", "after a send")
                 test.check(test.outbox[0].account === 1 && test.same(test.outbox[0].to, ["Lina Haddad"]) && test.outbox[0].subject === "For Lina",
                            "to Lina, got " + JSON.stringify(test.outbox[0]))
                 test.flow.undo(test.outbox[0].id)
@@ -143,6 +205,7 @@ Item {
                 const pill = test.flow.toast.contentItem
                 test.check(pill.mapToItem(test.box, 0, pill.height).y <= 0, "and hides no part of the box")
                 test.check(test.shell.chatPane.listView.activeFocus, "the keys are with the messages")
+                test.noUndo("", "", "after Send")
                 test.box.focusText()
                 test.type("Newer")
                 test.flow.undo(test.outbox[0].id)
