@@ -162,6 +162,8 @@ Window {
         property bool chatAutomated: true
         // Enter in the box under a chat: line (adds one) | send
         property string chatEnter: "line"
+        // The chats that the person merged: hyperbox_core::merges reads and writes it.
+        property string chatMerges: "{}"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -1011,6 +1013,8 @@ Window {
                 chatThreadFull: appearanceSettings.chatThread === "full"
                 chatAutomated: appearanceSettings.chatAutomated
                 chatEnterSends: appearanceSettings.chatEnter === "send"
+                chatMerges: appearanceSettings.chatMerges
+                onChatMergesRequested: merges => appearanceSettings.chatMerges = merges
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle

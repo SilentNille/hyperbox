@@ -64,10 +64,16 @@ Item {
     signal backClicked()
     signal searchRequested()
     signal readAllRequested()
+    signal mergeRequested()
+    signal separateRequested()
     signal nearEnd()
     signal menuRequested(real thread, Item anchor, real x, real y, bool keyboard)
 
     readonly property bool group: (chat?.people.length ?? 0) > 1
+    // The chat can share its place with another one, or it has the mail of more than one address.
+    property bool mergeable: false
+    readonly property bool merged: (chat?.keys?.length ?? 0) > 0
+    readonly property alias menu: menu
 
     // Settings › Appearance: rows in place of bubbles, all from the left, and less space.
     property bool flat: false
@@ -209,7 +215,8 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         wrapMode: Text.WrapAnywhere
-                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? ""
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.addresses?.map(w => w.email).join(", ")
+                            || (root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }
             }
@@ -232,6 +239,34 @@ Item {
                 text: qsTr("Search mail")
                 kbd: Keymap.hint("workspace.search")
                 onClicked: root.searchRequested()
+            }
+            IconButton {
+                id: more
+                objectName: "chatMore"
+                visible: root.mergeable || root.merged
+                size: "sm"
+                icon.name: "more"
+                text: qsTr("More")
+                onClicked: visualFocus ? menu.popupFromKeyboard(more) : menu.popup(more, more.width - menu.width, more.height + Theme.space1)
+                Menu {
+                    id: menu
+                    objectName: "chatMenu"
+                    MenuItem {
+                        objectName: "chatMergeWith"
+                        enabled: root.mergeable
+                        icon.name: "link"
+                        text: qsTr("Merge with…")
+                        onTriggered: root.mergeRequested()
+                    }
+                    MenuItem {
+                        objectName: "chatSeparate"
+                        enabled: root.merged
+                        reason: qsTr("This chat has one address.")
+                        icon.name: "unlink"
+                        text: qsTr("Separate")
+                        onTriggered: root.separateRequested()
+                    }
+                }
             }
         }
         Banner {

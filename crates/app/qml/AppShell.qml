@@ -30,6 +30,9 @@ AppFrame {
     property bool chatThreadFull: false
     property bool chatAutomated: true
     property bool chatEnterSends: false
+    // The chats that the person merged, as the settings keep them (hyperbox_core::merges).
+    property string chatMerges: "{}"
+    signal chatMergesRequested(string merges)
     // The chat on show is not in the list any more: none is chosen. One that a notification opens
     // later shows all the same.
     onChatAutomatedChanged: {
@@ -122,8 +125,21 @@ AppFrame {
         navigation.hasPage = false
         page = 1
     }
+    // The key of the chat that has the mail of the chat `key`: it can be merged since then.
+    function chatNow(key) { return chatList?.book.resolve(key) ?? key }
+    function mergeChats(chat, other) {
+        chatMergesRequested(chatList.book.merged(chat.key, other))
+        openChat(chat.key)
+    }
+    // The chat with the text in the box opens, else the one with the newest mail.
+    function separateChat(chat) {
+        const text = compose.chats.textOf(chat)
+        chatMergesRequested(chatList.book.separated(chat.key))
+        openChat(text?.chat ?? chat.addresses[0]?.key ?? chat.key)
+    }
     // A chat the person chose, or that holds a thread to open.
     function openChat(key, thread = -1) {
+        key = chatNow(key)
         // Another chat's thread is chosen when its rows arrive. The same chat comes back from a search.
         if (key !== chatKey || !chatActive) {
             navigation.leaving()
@@ -136,6 +152,7 @@ AppFrame {
     // The list shows the chat's threads, none of them open: an action never meets a thread that
     // nobody chose.
     function showChat(key) {
+        key = chatNow(key)
         actions.dismiss()
         inbox.clearChecked()
         searchReturn = null
@@ -885,7 +902,7 @@ AppFrame {
         target: compose.chats
         function onWanted(key) {
             if (root.chatFolders) root.showFolders(false)
-            if (key !== root.chatKey || !root.chatActive) root.openChat(key)
+            if (root.chatNow(key) !== root.chatKey || !root.chatActive) root.openChat(key)
             // After the page and the chat have settled their own focus.
             Qt.callLater(() => root.chatBox?.focusText())
         }
@@ -1563,7 +1580,7 @@ AppFrame {
     function restoreLocation(target) {
         if (chatMode) chatFolders = target.chat === null
         const same = scope === target.account && mailbox === target.key && folder === target.folder
-            && (!chatsShown || chatKey === target.chat)
+            && (!chatsShown || chatKey === chatNow(target.chat))
             && list.search.text === target.text && JSON.stringify(list.search.chips) === JSON.stringify(target.chips)
         pendingThread = -1
         if (same && ((paged && target.page !== 2) || restoreReader(target.thread))) {
@@ -1940,6 +1957,7 @@ AppFrame {
                     current: root.chatKey
                     compact: root.chatCompact
                     automated: root.chatAutomated
+                    merges: root.chatMerges
                     syncing: root.firstSyncs.length > 0
                     photoResolver: list.photoResolver
                     onChatActivated: key => root.openChat(key)
@@ -2167,6 +2185,7 @@ AppFrame {
     readonly property var commandSources: commands.sources
     readonly property bool paletteKeys: commands.paletteKeys
     readonly property bool globalMenusOpen: moreMenu.visible || sidebar.folderMenuOpen || sidebarOver.folderMenuOpen || paletteOpen || commands.opened
+        || mergePicker.visible || (chatPane?.menu.visible ?? false) || (chatBox?.addressMenu.visible ?? false)
     function openGlobalMore(button, workspacePage) {
         moreMenu.workspacePage = workspacePage
         moreMenu.opener = button
@@ -2525,6 +2544,8 @@ AppFrame {
             Qt.callLater(root.keepFocus)
         }
     }
+    readonly property alias mergePicker: mergePicker
+    ChatMerge { id: mergePicker; onChosen: (chat, other) => root.mergeChats(chat, other) }
     // One chat in the list's place.
     Loader {
         id: chatPaneLoader
@@ -2553,6 +2574,7 @@ AppFrame {
             back: root.compact ? qsTr("Chats") : ""
             cornerRoom: list.cornerRoom
             photoResolver: list.photoResolver
+            mergeable: mergePicker.fits(chat)
             sendRows: root.sendRows
             sends: root.chatRowsIn ? chatSends.shown : []
             footer: ChatBox {
@@ -2569,6 +2591,8 @@ AppFrame {
                 Analytics.count("mark_read", "button")
                 for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false)
             }
+            onMergeRequested: mergePicker.start(chat)
+            onSeparateRequested: root.separateChat(chat)
             onNearEnd: inbox.loadMore()
             onMenuRequested: (thread, anchor, x, y, keyboard) => actions.showThread(thread, anchor, x, y, keyboard)
             onCursorRequested: index => {

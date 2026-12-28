@@ -4,8 +4,8 @@ What the first session knew and had not merged. Read only the part for your tick
 
 ## State
 - Done, merged, pushed: T-001 to T-008, T-017, T-018.
-- Built on `chat-next`: T-009, T-010, T-011, T-012, T-015, T-016.
-- T-013 and T-014: built one after another on the branch `chat-next`, tested together at the end against `.agent/baseline/`, then merged into `main`.
+- Built on `chat-next`: T-009, T-010, T-011, T-012, T-013, T-015, T-016.
+- T-014 is next on the branch `chat-next`. All are tested together at the end against `.agent/baseline/`, then merged into `main`.
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
@@ -46,7 +46,7 @@ What the first session knew and had not merged. Read only the part for your tick
 - `tst_ChatThread` has helpers to measure places (`note`, `still`, `openedStill`).
 
 ## What T-008 made for the next tickets
-- `ChatBox.qml` (the box, in `ChatPane.footer`) shows what `ChatDrafts.qml` holds: one composition for each chat key, `compose.chats.states`. `AppShell.chatBox` is the box, null without a chat.
+- `ChatBox.qml` (the box, in `ChatPane.footer`) shows what `ChatDrafts.qml` holds: one composition for each address key, `compose.chats.states`; `textOf(chat)` is the one on show (a merged chat has several keys, T-013). `AppShell.chatBox` is the box, null without a chat.
 - `Chat.to` and `Chat.from` (`crates/core/src/chats.rs`) are who a new mail goes to and is from. `closed` (`chat_book.rs`) is why the box is off.
 - `ChatSends.qml` (T-009) shows a mail from the box until the server's copy is there: `ChatPane.sends`, drawn in the list's `header`, which is its end.
 - Toasts sit over the messages of a chat, above the box.

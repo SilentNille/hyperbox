@@ -53,6 +53,8 @@ Item {
         return { key: r.key, chat: r.state.chat, outbox: -1, subject: plain(r.state.subject), text: plain(r.state.text).slice(0, 200),
                  date: Math.floor((Format.now ?? Date.now()) / 1000), status: "", sentDate: 0, base, arrived: false, over: false }
     }
+    // The key of the chat that has the mails of `m`'s chat now: chats can be merged and separated.
+    function home(m) { return book?.resolve(m.chat) ?? m.chat }
     // How far the mail is; empty while its box has it, or when it goes back there.
     function statusOf(r) {
         if (r.undoing || !r.detached) return ""
@@ -60,7 +62,7 @@ Item {
     }
     // The server's copy of `m` shows in its place.
     function lands(m, copy) {
-        const here = rowsIn && m.chat === chat
+        const here = rowsIn && home(m) === chat
         if (copy) {
             claimed[copy.thread] = true
             if (here && inbox.rowOf(copy.thread) >= 0) return true
@@ -69,7 +71,7 @@ Item {
             if (at === "") return m.arrived
             m.arrived = true
             // The model of the chat on show reads the copy a moment after the book.
-            return at !== m.chat || m.chat !== chat
+            return at !== home(m) || at !== chat
         }
         // A server can give the copy another Message-ID: then it is a new thread of the person's own
         // with the same subject, dated near the Date that left (as crates/sync/src/outcomes.rs).
@@ -100,11 +102,11 @@ Item {
             m.status = r ? statusOf(r) : "sent"
             m.sentDate = outcome?.date || r?.sentDate || m.sentDate
             m.over = m.over || lands(m, outcome?.copy ?? null)
-            if (m.status !== "" && old.status === "" && !m.over && m.chat === chat) fresh = true
+            if (m.status !== "" && old.status === "" && !m.over && home(m) === chat) fresh = true
             if (r || !m.over) next.push(m)
         }
         kept = next
-        const list = kept.filter(m => m.chat === chat && m.status !== "" && !m.over)
+        const list = kept.filter(m => home(m) === chat && m.status !== "" && !m.over)
             .map(m => ({ key: m.key, subject: m.subject, text: m.text, date: m.date, status: m.status }))
         if (JSON.stringify(list) !== JSON.stringify(shown)) shown = list
         if (fresh) added()

@@ -24,6 +24,9 @@ Item {
     // while it is hidden.
     property bool compact: false
     property bool automated: true
+    // The chats that the person merged, as the settings have them (hyperbox_core::merges).
+    property string merges: "{}"
+    onMergesChanged: book.setMerges(merges)
     readonly property bool automatedShown: automated || filtered
     property Component photoResolver: null
     readonly property int islandGap: Theme.islands ? 6 : 0
@@ -111,6 +114,7 @@ Item {
         aim()
     }
     Component.onCompleted: {
+        book.setMerges(merges)
         applyView()
         book.setCurrent(current)
     }
