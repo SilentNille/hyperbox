@@ -18,6 +18,7 @@ serde_json = "1"
 [dev-dependencies]
 # The upgrade test checks that each account still finds its keyring secrets.
 hyperbox-auth = { path = "../auth" }
+hyperbox-mime = { path = "../mime" }
 # The upgrade test kills its own process from a SQLite hook, mid-way through the migration.
 rusqlite = { version = "0.40", features = ["hooks"] }
 tempfile = "3"

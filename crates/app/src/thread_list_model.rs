@@ -508,7 +508,9 @@ impl View {
             .chat()
             .map(crate::chat_book::threads)
             .unwrap_or_default();
-        chat_rows(store, query, &ids)
+        let mut rows = chat_rows(store, query, &ids)?;
+        crate::chat_book::leave_out_receipts(&mut rows);
+        Ok(rows)
     }
 
     fn folders(

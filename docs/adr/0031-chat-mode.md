@@ -18,7 +18,7 @@ Some people want mail that works like a chat app: one entry per contact, and the
 - **A text in the box is a draft of its chat.** It is in one place: opened in the sheet or a window, it leaves the box; when the store on this device loses the draft (an agent discarded it), it leaves the box too. This does not cover another device: when another mail app sends or deletes the server's copy, the local draft stays, in the box and in Drafts, and can be sent again. The engine did this before chat mode.
 - **A name never hides an address.** A sender writes their own name. Chat mode takes line breaks, direction marks and characters of no width out of it, and shows the address in place of a name that reads as an address or that two people of the chat have. The box shows the address of a person in full, before the name.
 - **Reading**: a thread is read when it opens in the pane, as in Classic. A chat has Mark all as read.
-- **Read receipts**: Hyperbox never asks for one and never sends one. Incoming ones are not in chats.
+- **Read receipts**: Hyperbox never asks for one and never sends one. Incoming ones are not in chats. They stay in the normal folders. A mail is a receipt only when its parts say so and it has nothing else; a delivery failure and every unclear report show.
 
 ## How
 - `hyperbox-store` reads the first message and the state of each thread (`chats.rs`), outside the `Store` contract, as `contacts.rs` does. The app groups them in memory (`crates/core/src/chats.rs`) and reads an account again after its mail changed: the engine's event names only the account.

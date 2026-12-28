@@ -2649,6 +2649,7 @@ dependencies = [
  "hyperbox-auth",
  "hyperbox-core",
  "hyperbox-ical",
+ "hyperbox-mime",
  "jiff 0.2.43",
  "log",
  "rusqlite",

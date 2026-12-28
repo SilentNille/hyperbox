@@ -62,7 +62,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use hyperbox_core::chats::{Book, Chat, ChatThread, Opener, Section};
 use hyperbox_core::contract::Result;
-use hyperbox_core::contract::model::{AccountId, FolderId, FolderRole, ThreadId};
+use hyperbox_core::contract::model::{AccountId, FolderId, FolderRole, ThreadId, ThreadRow};
 use hyperbox_core::contract::query::{Query, Term};
 use hyperbox_core::contract::store::{Page, Store};
 use hyperbox_store::{chat_thread_in, opener_in};
@@ -107,6 +107,11 @@ fn book() -> MutexGuard<'static, Book> {
 /// The Threads of the chat `key`, newest first.
 pub(crate) fn threads(key: &str) -> Vec<ThreadId> {
     book().threads(key)
+}
+
+/// Takes the read receipts out of the rows of a chat.
+pub(crate) fn leave_out_receipts(rows: &mut [ThreadRow]) {
+    book().leave_out_receipts(rows);
 }
 
 /// Reads every Account once, then each one again after its mail changed.

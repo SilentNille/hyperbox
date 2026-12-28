@@ -4,8 +4,8 @@ What the first session knew and had not merged. Read only the part for your tick
 
 ## State
 - Done, merged, pushed: T-001 to T-008, T-017, T-018.
-- Built on `chat-next`: T-009.
-- T-010 to T-016: built one after another on the branch `chat-next`, tested together at the end against `.agent/baseline/`, then merged into `main`.
+- Built on `chat-next`: T-009, T-010.
+- T-011 to T-016: built one after another on the branch `chat-next`, tested together at the end against `.agent/baseline/`, then merged into `main`.
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
@@ -52,6 +52,5 @@ What the first session knew and had not merged. Read only the part for your tick
 - Toasts sit over the messages of a chat, above the box.
 
 ## Later tickets
-- T-010: a search found no code that sends or asks for read receipts. Incoming `multipart/report` mail is marked automated in `crates/mime/src/automated.rs`; the store keeps no content type, so knowing a read receipt needs the attachment list or the parser.
 - T-016: a release build is now the profile `Chat` (own app ID and data, no usage analytics). Velopack's download folder is named after the pack ID `Hyperbox`: a package of this fork needs its own ID. The fork's CI `gate` job wants the original's own runner. Google and Microsoft sign-in need own OAuth client keys, else an app password.
 - Issues are turned off on the fork on GitHub, so "Report a problem" opens a page that does not exist until the owner turns them on.

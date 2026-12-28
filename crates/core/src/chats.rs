@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::contract::model::{AccountId, Address, AttachmentInfo, ThreadId, Timestamp};
+use crate::contract::model::{
+    AccountId, Address, AttachmentInfo, MessageMeta, ThreadId, ThreadRow, Timestamp,
+};
 use crate::names;
 
 /// What the grouping needs of one Thread.
@@ -13,9 +15,12 @@ use crate::names;
 pub struct ChatThread {
     pub id: ThreadId,
     pub account: AccountId,
-    /// The newest Message's date. A draft and a deleted Message do not count.
+    /// The newest Message's date. A draft, a deleted Message and a read receipt do not count.
     pub date: Timestamp,
+    /// A Message that is no read receipt is unread.
     pub unread: bool,
+    /// How many of its Messages are read receipts ([`read_receipt`]), which chats leave out.
+    pub receipts: u32,
     /// Every Message is automated.
     pub automated: bool,
     /// The snippet and the sender of the same Message.
@@ -25,6 +30,23 @@ pub struct ChatThread {
     /// a new mail to the chat would show a hidden recipient to the others.
     pub from: Address,
     pub recipients: Vec<Address>,
+}
+
+/// An incoming read receipt (RFC 8098): a machine's report whose parts are a
+/// `message/disposition-notification` and at most a copy of the mail it is about. Any other part
+/// makes it a mail to show, above all the `message/delivery-status` of a delivery failure. A
+/// Message without its body has no parts yet, so it shows until the body is there.
+pub fn read_receipt(m: &MessageMeta) -> bool {
+    const COPY: [&str; 4] = [
+        "message/rfc822",
+        "message/global",
+        "message/global-headers",
+        "text/rfc822-headers",
+    ];
+    let notice = |a: &AttachmentInfo| a.mime_type == "message/disposition-notification";
+    m.automated
+        && m.attachments.iter().any(notice)
+        && (m.attachments.iter()).all(|a| notice(a) || COPY.contains(&a.mime_type.as_str()))
 }
 
 /// The first Message of a Thread that is not a draft: what the chat shows for the Thread.
@@ -241,6 +263,19 @@ impl Book {
         found.into_iter().map(|t| t.id).collect()
     }
 
+    /// Takes the read receipts out of a chat's rows: their date, their number and their unread
+    /// state. The rows are newest first again.
+    pub fn leave_out_receipts(&self, rows: &mut [ThreadRow]) {
+        for row in rows.iter_mut() {
+            if let Some(t) = self.threads.get(&row.id).filter(|t| t.receipts > 0) {
+                row.date = t.date;
+                row.unread = t.unread;
+                row.count = row.count.saturating_sub(t.receipts);
+            }
+        }
+        rows.sort_by_key(|r| std::cmp::Reverse((r.date, r.id)));
+    }
+
     /// The unread Threads of the chat `key`, newest first.
     pub fn unread(&self, key: &str) -> Vec<ThreadId> {
         let mut found = self.threads(key);
@@ -295,6 +330,7 @@ mod tests {
             account: ME,
             date: id,
             unread: false,
+            receipts: 0,
             automated: false,
             snippet: format!("line {id}"),
             last_from: from.clone(),

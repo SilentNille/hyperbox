@@ -264,8 +264,9 @@ AppFrame {
     // The thread's messages, and those the reader shows: a server copy of a draft that shows as
     // its own line or box is left out (artboard ThreadDraft), and so are the copy and the mirror
     // of your own message on its way, which its outgoing card shows (SendTracker.shownMessages).
+    // A chat leaves out read receipts too.
     readonly property var allMessages: thread ? thread.messages : []
-    readonly property var messages: compose.sends.shownMessages.filter(m => !compose.coversDraft(m))
+    readonly property var messages: compose.sends.shownMessages.filter(m => !compose.coversDraft(m) && !(chatActive && m.receipt))
     // The newest message that is not a draft: what Reply and the reply bar answer.
     readonly property var newestSent: {
         for (let i = messages.length - 1; i >= 0; --i)

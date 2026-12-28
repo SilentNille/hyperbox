@@ -363,6 +363,36 @@ mod tests {
         assert!(phrase(&"a".repeat(WORD + 1))[0].starts_with("=?utf-8?B?"));
     }
 
+    /// docs/adr/0031: Hyperbox never asks for a read receipt and never sends one, also when it
+    /// answers a mail that asks for one.
+    #[test]
+    fn no_mail_asks_for_a_read_receipt_or_is_one() {
+        let asks =
+            b"From: lina@example.com\r\nTo: me@example.com\r\nMessage-ID: <a@example.com>\r\n\
+            Disposition-Notification-To: lina@example.com\r\n\
+            Return-Receipt-To: lina@example.com\r\nSubject: Plan\r\n\r\nHello.\r\n";
+        let mut draft = crate::parse_draft(asks).unwrap();
+        draft.in_reply_to = Some("a@example.com".into());
+        draft.references = vec!["a@example.com".into()];
+        draft.html = Some("<p>Hello.</p>".into());
+        draft.attachments = vec![DraftAttachment {
+            name: "plan.pdf".into(),
+            mime_type: "application/pdf".into(),
+            content_id: None,
+            data: b"%PDF".to_vec(),
+        }];
+        let raw = build(&draft, 1_000, "b@example.com").unwrap();
+        let text = String::from_utf8(raw).unwrap().to_ascii_lowercase();
+        for sign in [
+            "disposition-notification",
+            "return-receipt",
+            "x-confirm-reading-to",
+            "multipart/report",
+        ] {
+            assert!(!text.contains(sign), "{sign}");
+        }
+    }
+
     #[test]
     fn base64_matches_rfc_4648() {
         for (plain, encoded) in [
