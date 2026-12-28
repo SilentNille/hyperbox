@@ -76,6 +76,13 @@ Item {
         Format.locale = Qt.locale("en_GB")
         Format.now = null
 
+        // Two people whose names look the same show their addresses.
+        for (const twin of ["Lina, Haddad", "lina haddad", "Lina\u200D Haddad", "Lina Haddad\uFE0F", "Lina Haddad\u{E0100}"]) {
+            const labels = Format.whoLabels([{ name: "Lina Haddad", email: "lina@example.com" }, { name: twin, email: "eve@example.net" },
+                                             { name: "Omar", email: "omar@example.org" }])
+            check(labels.join() === "lina@example.com,eve@example.net,Omar", "names that look the same, got " + JSON.stringify(labels))
+        }
+
         const sizes = [[0, "0\u00a0B"], [1023, "1,023\u00a0B"], [86016, "84\u00a0KB"], [1536, "1.5\u00a0KB"],
                        [10 * 1024 + 300, "10\u00a0KB"], [1288490, "1.2\u00a0MB"]]
         for (const [bytes, want] of sizes) {

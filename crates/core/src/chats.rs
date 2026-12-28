@@ -90,15 +90,15 @@ fn shown(name: &str) -> Option<String> {
     (!name.is_empty() && !names::reads_as_address(&name)).then_some(name)
 }
 
-/// The people of one chat, where a name that two of them have names nobody.
+/// The people of one chat, where a name that two of them have, or that looks the same, names nobody.
 fn apart(people: impl Iterator<Item = Person>) -> Vec<Person> {
     let mut people: Vec<Person> = people.collect();
     let mut seen: HashMap<String, u32> = HashMap::new();
     for p in &people {
-        *seen.entry(p.name.to_lowercase()).or_default() += 1;
+        *seen.entry(names::look(&p.name)).or_default() += 1;
     }
     for p in &mut people {
-        if seen[&p.name.to_lowercase()] > 1 {
+        if seen[&names::look(&p.name)] > 1 {
             p.name.clear();
         }
     }
@@ -559,6 +559,19 @@ mod tests {
                 is("Omar", "omar@example.org"),
             ]
         );
+        // Or two names that look the same.
+        for twin in [
+            "Lina, Haddad",
+            "Lina\u{200D} Haddad",
+            "Lina Haddad\u{FE0F}",
+            "Lina Haddad\u{E0100}",
+        ] {
+            assert_eq!(
+                named(&[("Lina Haddad", "lina@example.com"), (twin, mallory)]),
+                [is("", "lina@example.com"), is("", mallory)],
+                "{twin:?}"
+            );
+        }
     }
 
     #[test]

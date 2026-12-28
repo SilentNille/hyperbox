@@ -45,6 +45,15 @@ Item {
     property Component photoResolver: null
     // By thread: a reply on its way ({ status }).
     property var sendRows: ({})
+    // The mails of this chat on their way (ChatSends.shown), under the messages. `shownSends`
+    // follows with the messages held in their places.
+    property var sends: []
+    property var shownSends: []
+    onSendsChanged: {
+        if (JSON.stringify(sends) === JSON.stringify(shownSends)) return
+        hold()
+        shownSends = sends
+    }
     readonly property alias listView: rows
     // What sits under the messages: the box that sends to the chat.
     property alias footer: footerSlot.data
@@ -54,6 +63,7 @@ Item {
     signal cursorRequested(int index)
     signal backClicked()
     signal searchRequested()
+    signal readAllRequested()
     signal nearEnd()
     signal menuRequested(real thread, Item anchor, real x, real y, bool keyboard)
 
@@ -68,6 +78,22 @@ Item {
             vertical: true
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
         }
+    }
+
+    // The line before the first message of a day.
+    component DayLine: RowLayout {
+        property alias text: dayName.text
+        readonly property real lineHeight: dayName.implicitHeight
+        height: lineHeight
+        spacing: 12
+        Separator { Layout.fillWidth: true }
+        Label {
+            id: dayName
+            objectName: "chatDayName"
+            style: Theme.text.labelSm
+            color: Theme.fgSubtle
+        }
+        Separator { Layout.fillWidth: true }
     }
 
     // A person's photo, else the initials.
@@ -168,6 +194,18 @@ Item {
                         wrapMode: Text.WrapAnywhere
                         text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.people[0]?.email ?? root.account?.address ?? ""
                     }
+                }
+            }
+            IconButton {
+                objectName: "chatReadAll"
+                visible: (root.chat?.unread ?? 0) > 0
+                size: "sm"
+                icon.name: "mark-read"
+                text: qsTr("Mark all as read")
+                onClicked: {
+                    root.readAllRequested()
+                    // The button goes, and the keys with it.
+                    root.focusMessages(Qt.MouseFocusReason)
                 }
             }
             IconButton {
@@ -287,8 +325,38 @@ Item {
                 T.ScrollBar.vertical: ScrollBar {}
 
                 // The list does not use its own margins from the bottom up.
-                readonly property int foot: 12
-                header: Item { height: rows.foot }
+                readonly property real foot: headerItem?.height ?? 0
+                // The end: the mails on their way, as the messages they become.
+                header: Item {
+                    width: rows.width
+                    // The pill with Undo sits over the end: a mail that leaves stands above it.
+                    readonly property bool pill: root.shownSends.some(m => m.status === "countdown" || m.status === "sending")
+                    height: 12 + (pill ? 56 : 0) + (root.shownSends.length ? sent.implicitHeight : 0)
+                    function settle() {
+                        for (let i = 0; i < 3; ++i) {
+                            for (const mail of sent.children) if (mail.settle) mail.settle()
+                            sent.ensurePolished()
+                        }
+                    }
+                    ColumnLayout {
+                        id: sent
+                        visible: root.shownSends.length > 0
+                        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 20 }
+                        spacing: 0
+                        DayLine {
+                            readonly property real date: root.shownSends[0]?.date ?? 0
+                            visible: root.dayOf(root.dateAt(0, root.changes)) !== root.dayOf(date)
+                            Layout.fillWidth: true
+                            Layout.topMargin: 14
+                            Layout.bottomMargin: 6
+                            text: root.dayName(date)
+                        }
+                        Repeater {
+                            model: root.shownSends
+                            SentMail {}
+                        }
+                    }
+                }
                 // The top: the older page, or that there is none.
                 footer: Item {
                     width: rows.width
@@ -325,7 +393,7 @@ Item {
                     readonly property bool newDay: root.dayOf(root.dateAt(index + 1, root.changes)) !== root.dayOf(model.date ?? 0)
                     function askMenu(x, y, keyboard) { root.menuRequested(model.threadId, bubble, x, y, keyboard) }
                     width: ListView.view.width
-                    height: column.implicitHeight + (newDay ? day.implicitHeight + 20 : 0)
+                    height: column.implicitHeight + (newDay ? day.lineHeight + 20 : 0)
                     // The height is right before the list places the entry: else the entries on
                     // screen move when one of them gets its lines.
                     function settle() {
@@ -344,21 +412,12 @@ Item {
                         settle()
                     }
 
-                    RowLayout {
+                    DayLine {
+                        id: day
                         objectName: "chatDay"
                         visible: entry.newDay
                         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 20; topMargin: 14 }
-                        height: day.implicitHeight
-                        spacing: 12
-                        Separator { Layout.fillWidth: true }
-                        Label {
-                            id: day
-                            objectName: "chatDayName"
-                            style: Theme.text.labelSm
-                            color: Theme.fgSubtle
-                            text: root.dayName(entry.model.date ?? 0)
-                        }
-                        Separator { Layout.fillWidth: true }
+                        text: root.dayName(entry.model.date ?? 0)
                     }
                     ColumnLayout {
                         id: column
@@ -602,6 +661,89 @@ Item {
         }
     }
 
+    // A mail on its way ({ subject, text, date, status }): the look of an own message, with how far
+    // it is beside its time.
+    component SentMail: RowLayout {
+        id: mail
+        required property var modelData
+        readonly property bool failed: modelData.status === "notSent"
+        function settle() {
+            words.ensurePolished()
+            told.ensurePolished()
+            ensurePolished()
+        }
+        objectName: "chatSent"
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        Layout.bottomMargin: 6
+        layoutDirection: Qt.RightToLeft
+        spacing: 10
+        ColumnLayout {
+            id: told
+            Layout.fillWidth: true
+            Layout.maximumWidth: Math.min(Math.max(Math.ceil(about.implicitWidth), Math.ceil(paper.implicitWidth)), 620)
+            Layout.leftMargin: Math.min(96, rows.width * 0.12)
+            spacing: 4
+            RowLayout {
+                id: about
+                Layout.alignment: Qt.AlignRight
+                spacing: 6
+                Label { style: Theme.text.heading; text: qsTr("You") }
+                Label {
+                    style: Theme.text.caption
+                    color: Theme.fgSubtle
+                    text: root.timeOf(mail.modelData.date, mail.modelData.date)
+                }
+                Icon {
+                    name: ({ sending: "send", sent: "check", notSent: "alert" })[mail.modelData.status] ?? "clock"
+                    size: 12
+                    color: mail.failed ? Theme.danger : Theme.fgSubtle
+                }
+                Label {
+                    objectName: "chatSentState"
+                    style: Theme.text.caption
+                    color: mail.failed ? Theme.danger : Theme.fgSubtle
+                    text: root.sendText(mail.modelData)
+                }
+            }
+            Rectangle {
+                id: paper
+                Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(implicitWidth)
+                Layout.alignment: Qt.AlignRight
+                implicitWidth: words.implicitWidth + 28
+                implicitHeight: words.implicitHeight + 21
+                radius: Theme.radiusLg
+                color: Theme.accentSoft
+                Accessible.role: Accessible.StaticText
+                Accessible.name: [root.sendText(mail.modelData), mail.modelData.subject, mail.modelData.text].join(", ")
+                ColumnLayout {
+                    id: words
+                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 14; rightMargin: 14; topMargin: 10 }
+                    spacing: 4
+                    Label {
+                        objectName: "chatSentSubject"
+                        Layout.fillWidth: true
+                        style: Theme.text.heading
+                        font.weight: 600
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        text: mail.modelData.subject
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        style: Theme.text.body
+                        color: Theme.fgMuted
+                        wrapMode: Text.Wrap
+                        text: root.preview(mail.modelData.text)
+                    }
+                }
+            }
+        }
+        Item { Layout.fillWidth: true }
+    }
+
     // A file's name, in a message.
     component FileChip: Rectangle {
         id: chip
@@ -662,6 +804,13 @@ Item {
         rows.positionViewAtBeginning()
     }
 
+    // The person sent a mail: it shows, wherever the messages were.
+    function showSent() {
+        scroller.halt()
+        hold()
+        held.newest = true
+    }
+
     // Counts the changes of the rows: the entry above an entry can be another one then.
     property int changes: 0
     Connections {
@@ -697,6 +846,7 @@ Item {
         held = null
         if (!was || rows.count === 0) return
         // The entries get their new rows first, then the day lines and the heights that follow.
+        rows.headerItem?.settle()
         rows.forceLayout()
         for (const entry of entries()) entry.settle()
         rows.forceLayout()
@@ -743,6 +893,6 @@ Item {
     // The store keeps the first 200 characters (MessageMeta.snippet): a longer text ends in a whole word.
     function preview(text) { return text.length < 200 ? text : text.replace(/\s+\S*$/, "") + "…" }
     function sendText(send) {
-        return ({ countdown: qsTr("Sending soon"), sending: qsTr("Sending…"), queued: qsTr("Queued"), notSent: qsTr("Not sent") })[send.status] ?? ""
+        return ({ countdown: qsTr("Sending soon"), sending: qsTr("Sending…"), queued: qsTr("Queued"), notSent: qsTr("Not sent"), sent: qsTr("Sent") })[send.status] ?? ""
     }
 }

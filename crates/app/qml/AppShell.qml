@@ -120,6 +120,7 @@ AppFrame {
         pendingThread = -1
         chosenThread = -1
         openedThread = -1
+        unarchived = -1
         pickFirst = false
         chatKey = key
         windowSettings.lastChat = key
@@ -581,7 +582,8 @@ AppFrame {
     function offerUnarchive(ids) {
         compose.showToast({ message: qsTr("Archived %1").arg(threadCount(ids.length)), icon: "check", action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true }, () => {
             for (const id of ids) MailService.unarchiveThread(id)
-            if (root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = ids[0]
+            // It never left its chat: no row comes that could open it.
+            if (!root.chatsShown && root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = ids[0]
         })
     }
     // The same after a delete, from every path: Undo puts each message back in its own folders.
@@ -859,6 +861,16 @@ AppFrame {
             // After the page and the chat have settled their own focus.
             Qt.callLater(() => root.chatBox?.focusText())
         }
+    }
+    // The mails from those boxes show in their chats until the server's copies do.
+    ChatSends {
+        id: chatSends
+        sends: compose.sends
+        inbox: inbox
+        book: root.chatList?.book ?? null
+        chat: root.chatsShown ? root.chatKey : ""
+        rowsIn: root.chatRowsIn
+        onAdded: root.chatPane?.showSent()
     }
     // The thread that Undo of Send and archive brings back: its row opens when it is in the list
     // again (not pendingThread: the row's insert moves the cursor, which clears that).
@@ -2509,6 +2521,7 @@ AppFrame {
             cornerRoom: list.cornerRoom
             photoResolver: list.photoResolver
             sendRows: root.sendRows
+            sends: root.chatRowsIn ? chatSends.shown : []
             footer: ChatBox {
                 width: parent.width
                 drafts: compose.chats
@@ -2518,6 +2531,10 @@ AppFrame {
             }
             onBackClicked: navigation.back()
             onSearchRequested: root.focusSearch()
+            onReadAllRequested: {
+                Analytics.count("mark_read", "button")
+                for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false)
+            }
             onNearEnd: inbox.loadMore()
             onMenuRequested: (thread, anchor, x, y, keyboard) => actions.showThread(thread, anchor, x, y, keyboard)
             onCursorRequested: index => {

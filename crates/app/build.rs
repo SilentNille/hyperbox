@@ -79,6 +79,7 @@ fn main() {
                     "qml/ChatDrafts.qml",
                     "qml/ChatList.qml",
                     "qml/ChatPane.qml",
+                    "qml/ChatSends.qml",
                     "qml/MailNavigation.qml",
                     "qml/MailSwipe.qml",
                     "qml/ListMorph.qml",
