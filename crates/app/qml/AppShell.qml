@@ -23,6 +23,23 @@ AppFrame {
     property bool chatMode: false
     // In chat mode, the person went to the folders: they show as in Classic.
     property bool chatFolders: false
+    // Settings › Appearance, for chat mode only: flat rows in place of bubbles, less space, a thread
+    // in place of its chat, the section Automated, and Enter in the box sends.
+    property bool chatFlat: false
+    property bool chatCompact: false
+    property bool chatThreadFull: false
+    property bool chatAutomated: true
+    property bool chatEnterSends: false
+    // The chat on show is not in the list any more: none is chosen. One that a notification opens
+    // later shows all the same.
+    onChatAutomatedChanged: {
+        if (chatAutomated || !chatsShown || !hidden(chatKey)) return
+        showChat("")
+        navigation.hasPage = false
+        page = compact ? 0 : 1
+    }
+    // The key of a chat in Automated (hyperbox_core::chats) while the list leaves that section out.
+    function hidden(key) { return !chatAutomated && /^\d+\/a\//.test(key) }
     readonly property bool chatsShown: chatMode && !chatFolders
     // The key of the chosen chat; empty without one.
     property string chatKey: ""
@@ -79,15 +96,18 @@ AppFrame {
             chatsApplied = true
             chatRowsIn = false
             if (!restoringMailbox) setMailbox(scope, "inbox", "", false)
-            showChat(chatKey || windowSettings.lastChat)
+            const last = chatKey || windowSettings.lastChat
+            showChat(hidden(last) ? "" : last)
             if (compact) showPage(0, Qt.OtherFocusReason)
+            else if (chatThreadFull) leaveThreadPage()
         } else if (!chatsShown && chatsApplied) {
             chatsApplied = false
             inbox.setChat("")
             list.currentIndex = -1
             chosenThread = -1
             pickFirst = true
-            if (!paged) paneOpen = look.pane ?? true
+            if (!paged || chatThreadFull) paneOpen = look.pane ?? true
+            if (!compact && chatThreadFull) leaveThreadPage()
         }
         if (!chatMode && look.pane !== undefined) {
             sidebarExpanded = look.sidebar
@@ -96,6 +116,11 @@ AppFrame {
             chatFolders = false
             windowSettings.classicLook = {}
         }
+    }
+    // The folders and the chats do not have the same pages then: no thread page stays from the other.
+    function leaveThreadPage() {
+        navigation.hasPage = false
+        page = 1
     }
     // A chat the person chose, or that holds a thread to open.
     function openChat(key, thread = -1) {
@@ -671,6 +696,8 @@ AppFrame {
     readonly property bool mailKeys: visible && mailContentActive && !overlay.visible && !actions.menusOpen && !globalMenusOpen
         && !compose.sheet.visible && !compose.inlineEditing && !list.search.input.activeFocus
         && !messageStack.senderOpen && !(chatList?.search.input.activeFocus ?? false)
+        // The box takes no letters while its mail leaves, and its keyboard stays there.
+        && !(chatEnterSends && (chatBox?.sending ?? false) && chatBox.focused)
     KeyAction { action: "view.zoomIn"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(messageStack.stepZoom(1)) }
     KeyAction { action: "view.zoomOut"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(messageStack.stepZoom(-1)) }
     KeyAction { action: "view.zoomReset"; enabled: root.mailKeys && root.thread !== null; onActivated: pane.zoomTo(1) }
@@ -1309,8 +1336,8 @@ AppFrame {
     readonly property bool tooLow: readingPane === "bottom" && height < belowMinimumHeight + 120
         + 4 * (density === "comfortable" ? Theme.rowComfortable : Theme.rowCompact)
     // The list and the reader take turns in one place.
-    readonly property bool paged: compact || fullView || tooLow || chatNarrow
-    readonly property bool fullViewAvailable: !compact && !tooLow && !chatNarrow
+    readonly property bool paged: compact || fullView || tooLow || chatNarrow || chatsShown && chatThreadFull
+    readonly property bool fullViewAvailable: !compact && !tooLow && !chatNarrow && !(chatsShown && chatThreadFull)
     readonly property bool below: !paged && readingPane === "bottom"
     readonly property bool beside: !paged && readingPane === "right"
     // The list reaches the window's top-right corner, where the app's window buttons sit.
@@ -1911,6 +1938,8 @@ AppFrame {
                     account: root.singleAccount ? -1 : root.scope
                     accounts: root.accounts
                     current: root.chatKey
+                    compact: root.chatCompact
+                    automated: root.chatAutomated
                     syncing: root.firstSyncs.length > 0
                     photoResolver: list.photoResolver
                     onChatActivated: key => root.openChat(key)
@@ -2509,6 +2538,9 @@ AppFrame {
             chat: root.chat
             name: chat ? root.chatList.nameOf(chat) : ""
             account: root.chatAccount
+            flat: root.chatFlat
+            compact: root.chatCompact
+            writer: chat ? compose.senderOf({ account: chat.account, from: chat.from }) : null
             markAccount: !root.singleAccount
             model: root.chatRowsIn && root.chatsShown ? inbox : null
             currentIndex: list.currentIndex
@@ -2528,6 +2560,7 @@ AppFrame {
                 drafts: compose.chats
                 chat: root.chat
                 room: chatPaneLoader.height * 0.4
+                enterSends: root.chatEnterSends
                 onExited: reason => chatPaneLoader.item.focusMessages(reason)
             }
             onBackClicked: navigation.back()

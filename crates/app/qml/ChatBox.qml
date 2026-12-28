@@ -17,6 +17,8 @@ Item {
     property var chat: null
     // The height the text may take before it scrolls.
     property real room: 240
+    // Settings › Appearance › Enter key: Enter sends, and Shift Enter adds a line.
+    property bool enterSends: false
 
     // The keyboard goes back to the messages.
     signal exited(int reason)
@@ -93,8 +95,16 @@ Item {
     function send() {
         if (canSend) drafts.send(chat.key)
     }
+    // Not a KeyAction: the field takes a plain Enter before any shortcut. An input method that composes
+    // takes its letters with Enter, and a key held down never sends.
+    function pressed(event, composing) {
+        if (!enterSends || composing || !Keymap.matches("compose.sendWithEnter", event)) return
+        event.accepted = true
+        if (!event.isAutoRepeat) send()
+    }
     // The keys go to the messages while the mail is on its way, as from a reply: Z takes it back.
-    onSendingChanged: if (sending && holdsFocus) exited(Qt.OtherFocusReason)
+    // Where Enter sends, the person writes on: the next letters must not be keys of the mail.
+    onSendingChanged: if (sending && holdsFocus && !enterSends) exited(Qt.OtherFocusReason)
 
     // A person that a mail goes to: the address in full, then the name in the room that is left.
     component PersonLine: RowLayout {
@@ -360,6 +370,7 @@ Item {
                             // Tab leaves the box, as in a form.
                             Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
                             Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                            Keys.onPressed: event => root.pressed(event, inputMethodComposing || preeditText !== "")
                             onTextChanged: root.edited()
                             onCursorRectangleChanged: {
                                 const c = cursorRectangle
@@ -405,7 +416,7 @@ Item {
                         enabled: root.canSend
                         icon.name: "send"
                         text: qsTr("Send")
-                        kbd: Keymap.hint("compose.send")
+                        kbd: Keymap.hint(root.enterSends ? "compose.sendWithEnter" : "compose.send")
                         tooltipAbove: true
                         onClicked: root.send()
                     }

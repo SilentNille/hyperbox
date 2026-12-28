@@ -69,6 +69,23 @@ Item {
 
     readonly property bool group: (chat?.people.length ?? 0) > 1
 
+    // Settings › Appearance: rows in place of bubbles, all from the left, and less space.
+    property bool flat: false
+    property bool compact: false
+    // Who writes from this chat ({ name, address }), for the face of a mail on its way.
+    property var writer: null
+    onFlatChanged: hold()
+    onCompactChanged: hold()
+    readonly property int faceSize: compact ? 28 : 36
+    readonly property int entryMargin: compact ? 2 : 6
+    readonly property int entrySpacing: compact ? 1 : 4
+    readonly property int sidePadding: flat ? 0 : compact ? 12 : 14
+    readonly property int topPadding: flat ? 0 : compact ? 6 : 10
+    readonly property int bottomPadding: flat ? 0 : compact ? 7 : 11
+    // The free part of a row that shows the two sides, and the widest bubble.
+    readonly property real sideRoom: flat ? 0 : Math.min(96, rows.width * 0.12)
+    readonly property real widest: flat ? Number.POSITIVE_INFINITY : 620
+
     Rectangle {
         anchors.fill: parent
         color: Theme.islands ? Theme.island : Theme.surface
@@ -383,6 +400,7 @@ Item {
                     readonly property real threadId: model.threadId ?? -1
                     property bool pooled: false
                     readonly property bool own: model.openerOwn ?? false
+                    readonly property bool atRight: own && !root.flat
                     readonly property bool current: ListView.isCurrentItem
                     readonly property bool unread: model.unread ?? false
                     readonly property int replies: Math.max(0, (model.count ?? 1) - 1)
@@ -427,14 +445,14 @@ Item {
                         RowLayout {
                             id: line
                             Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            Layout.bottomMargin: 6
-                            layoutDirection: entry.own ? Qt.RightToLeft : Qt.LeftToRight
+                            Layout.topMargin: root.entryMargin
+                            Layout.bottomMargin: root.entryMargin
+                            layoutDirection: entry.atRight ? Qt.RightToLeft : Qt.LeftToRight
                             spacing: 10
                             Face {
-                                visible: !entry.own
+                                visible: !entry.atRight
                                 Layout.alignment: Qt.AlignTop
-                                size: 36
+                                size: root.faceSize
                                 name: entry.model.openerFrom ?? ""
                                 accountId: entry.model.accountId ?? -1
                                 email: entry.model.openerEmail ?? ""
@@ -442,14 +460,14 @@ Item {
                             ColumnLayout {
                                 id: message
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), 620)
+                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), root.widest)
                                 // A part of the row stays free, so the two sides show.
-                                Layout.leftMargin: entry.own ? Math.min(96, rows.width * 0.12) : 0
-                                Layout.rightMargin: entry.own ? 0 : Math.min(96, rows.width * 0.12)
-                                spacing: 4
+                                Layout.leftMargin: entry.atRight ? root.sideRoom : 0
+                                Layout.rightMargin: entry.atRight ? 0 : root.sideRoom
+                                spacing: root.entrySpacing
                                 RowLayout {
                                     id: meta
-                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
+                                    Layout.alignment: entry.atRight ? Qt.AlignRight : Qt.AlignLeft
                                     Layout.fillWidth: true
                                     Layout.maximumWidth: Math.ceil(implicitWidth)
                                     spacing: 6
@@ -480,14 +498,19 @@ Item {
                                     id: bubble
                                     objectName: "chatEntry"
                                     Layout.fillWidth: true
-                                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                                    Layout.alignment: entry.own ? Qt.AlignRight : Qt.AlignLeft
+                                    Layout.maximumWidth: root.flat ? root.widest : Math.ceil(implicitWidth)
+                                    Layout.alignment: entry.atRight ? Qt.AlignRight : Qt.AlignLeft
                                     hoverEnabled: true
                                     focusPolicy: Qt.NoFocus
-                                    leftPadding: 14
-                                    rightPadding: 14
-                                    topPadding: 10
-                                    bottomPadding: 11
+                                    leftPadding: root.sidePadding
+                                    rightPadding: root.sidePadding
+                                    topPadding: root.topPadding
+                                    bottomPadding: root.bottomPadding
+                                    // The ground of a flat row reaches past its text, which starts under the name.
+                                    leftInset: root.flat ? -8 : 0
+                                    rightInset: leftInset
+                                    topInset: root.flat ? -root.entrySpacing : 0
+                                    bottomInset: root.flat ? -root.entryMargin : 0
                                     implicitWidth: implicitContentWidth + leftPadding + rightPadding
                                     implicitHeight: implicitContentHeight + topPadding + bottomPadding
                                     Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", entry.subject,
@@ -498,9 +521,10 @@ Item {
                                     }
                                     background: Rectangle {
                                         radius: Theme.radiusLg
-                                        color: bubble.down ? Theme.surfaceCardPressed : bubble.hovered ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
+                                        color: root.flat ? (bubble.down ? Theme.surfacePressed : bubble.hovered ? Theme.surfaceHover : "transparent")
+                                            : bubble.down ? Theme.surfaceCardPressed : bubble.hovered ? Theme.surfaceCardHover : entry.own ? Theme.accentSoft : Theme.surfaceCard
                                         border.width: 1
-                                        border.color: entry.current ? Theme.accent : entry.own ? "transparent" : Theme.line
+                                        border.color: entry.current ? Theme.accent : entry.own || root.flat ? "transparent" : Theme.line
                                         FocusRing {
                                             visible: rows.activeFocus && rows.keyed && entry.current
                                             radius: parent.radius
@@ -508,7 +532,7 @@ Item {
                                     }
                                     contentItem: ColumnLayout {
                                         id: body
-                                        spacing: 4
+                                        spacing: root.compact ? 2 : 4
                                         Label {
                                             objectName: "chatSubject"
                                             Layout.fillWidth: true
@@ -561,6 +585,7 @@ Item {
                                             id: replyLine
                                             visible: entry.replies > 0 || entry.send !== null
                                             Layout.fillWidth: true
+                                            Layout.maximumWidth: root.flat ? Math.ceil(implicitWidth) : Number.POSITIVE_INFINITY
                                             Layout.topMargin: 4
                                             spacing: 6
                                             Icon { name: "reply"; size: 14; color: Theme.accent }
@@ -592,7 +617,7 @@ Item {
                                     }
                                 }
                             }
-                            Item { Layout.fillWidth: true }
+                            Item { visible: !root.flat; Layout.fillWidth: true }
                         }
                     }
                 }
@@ -637,8 +662,9 @@ Item {
                         required property int index
                         Layout.preferredWidth: Math.min(360, rows.width * 0.6)
                         Layout.maximumWidth: Layout.preferredWidth
-                        Layout.leftMargin: index === 2 ? 0 : 46
-                        Layout.alignment: index === 2 ? Qt.AlignRight : Qt.AlignLeft
+                        readonly property bool atRight: index === 2 && !root.flat
+                        Layout.leftMargin: atRight ? 0 : root.faceSize + 10
+                        Layout.alignment: atRight ? Qt.AlignRight : Qt.AlignLeft
                         label: qsTr("Loading messages")
                         pending: root.loading && rows.count === 0
                         lines: modelData
@@ -674,19 +700,27 @@ Item {
         }
         objectName: "chatSent"
         Layout.fillWidth: true
-        Layout.topMargin: 6
-        Layout.bottomMargin: 6
-        layoutDirection: Qt.RightToLeft
+        Layout.topMargin: root.entryMargin
+        Layout.bottomMargin: root.entryMargin
+        layoutDirection: root.flat ? Qt.LeftToRight : Qt.RightToLeft
         spacing: 10
+        Face {
+            visible: root.flat
+            Layout.alignment: Qt.AlignTop
+            size: root.faceSize
+            name: root.writer?.name || (root.writer?.address ?? "")
+            accountId: root.chat?.account ?? -1
+            email: root.writer?.address ?? ""
+        }
         ColumnLayout {
             id: told
             Layout.fillWidth: true
-            Layout.maximumWidth: Math.min(Math.max(Math.ceil(about.implicitWidth), Math.ceil(paper.implicitWidth)), 620)
-            Layout.leftMargin: Math.min(96, rows.width * 0.12)
-            spacing: 4
+            Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(about.implicitWidth), Math.ceil(paper.implicitWidth)), root.widest)
+            Layout.leftMargin: root.sideRoom
+            spacing: root.entrySpacing
             RowLayout {
                 id: about
-                Layout.alignment: Qt.AlignRight
+                Layout.alignment: root.flat ? Qt.AlignLeft : Qt.AlignRight
                 spacing: 6
                 Label { style: Theme.text.heading; text: qsTr("You") }
                 Label {
@@ -709,18 +743,18 @@ Item {
             Rectangle {
                 id: paper
                 Layout.fillWidth: true
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                Layout.alignment: Qt.AlignRight
-                implicitWidth: words.implicitWidth + 28
-                implicitHeight: words.implicitHeight + 21
+                Layout.maximumWidth: root.flat ? root.widest : Math.ceil(implicitWidth)
+                Layout.alignment: root.flat ? Qt.AlignLeft : Qt.AlignRight
+                implicitWidth: words.implicitWidth + 2 * root.sidePadding
+                implicitHeight: words.implicitHeight + root.topPadding + root.bottomPadding
                 radius: Theme.radiusLg
-                color: Theme.accentSoft
+                color: root.flat ? "transparent" : Theme.accentSoft
                 Accessible.role: Accessible.StaticText
                 Accessible.name: [root.sendText(mail.modelData), mail.modelData.subject, mail.modelData.text].join(", ")
                 ColumnLayout {
                     id: words
-                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 14; rightMargin: 14; topMargin: 10 }
-                    spacing: 4
+                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: root.sidePadding; rightMargin: root.sidePadding; topMargin: root.topPadding }
+                    spacing: root.compact ? 2 : 4
                     Label {
                         objectName: "chatSentSubject"
                         Layout.fillWidth: true
@@ -741,7 +775,7 @@ Item {
                 }
             }
         }
-        Item { Layout.fillWidth: true }
+        Item { visible: !root.flat; Layout.fillWidth: true }
     }
 
     // A file's name, in a message.

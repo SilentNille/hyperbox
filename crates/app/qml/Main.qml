@@ -152,6 +152,16 @@ Window {
         property string readingPane: "right"
         // classic (threads in folders) | chat (one entry for each contact, docs/adr/0031)
         property string mailView: "classic"
+        // Chat mode only. bubbles | flat (rows)
+        property string chatStyle: "bubbles"
+        // compact | comfortable
+        property string chatSpacing: "comfortable"
+        // beside (as the layout has it) | full (the thread takes the place of the chat)
+        property string chatThread: "beside"
+        // The section Automated in the list of chats.
+        property bool chatAutomated: true
+        // Enter in the box under a chat: line (adds one) | send
+        property string chatEnter: "line"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -996,6 +1006,11 @@ Window {
                 readingPane: appearanceSettings.readingPane
                 onReadingPaneRequested: v => appearanceSettings.readingPane = v
                 chatMode: appearanceSettings.mailView === "chat"
+                chatFlat: appearanceSettings.chatStyle === "flat"
+                chatCompact: appearanceSettings.chatSpacing === "compact"
+                chatThreadFull: appearanceSettings.chatThread === "full"
+                chatAutomated: appearanceSettings.chatAutomated
+                chatEnterSends: appearanceSettings.chatEnter === "send"
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle

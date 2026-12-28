@@ -915,6 +915,85 @@ Item {
                         onActivated: v => root.appearance.mailView = v
                     }
                 }
+                // The choices of Chat (docs/adr/0031).
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
+                    title: qsTr("Messages")
+                    description: qsTr("Bubbles have your own messages on the right. Flat rows have every message on the left.")
+                    Segmented {
+                        objectName: "chatStyleControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Messages")
+                        options: [
+                            { value: "bubbles", label: qsTr("Bubbles") },
+                            { value: "flat", label: qsTr("Flat rows") }
+                        ]
+                        value: root.appearance.chatStyle === "flat" ? "flat" : "bubbles"
+                        onActivated: v => root.appearance.chatStyle = v
+                    }
+                }
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
+                    title: qsTr("Spacing")
+                    description: qsTr("Compact shows more chats and more messages at once.")
+                    Segmented {
+                        objectName: "chatSpacingControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Spacing")
+                        options: [
+                            { value: "compact", label: qsTr("Compact") },
+                            { value: "comfortable", label: qsTr("Comfortable") }
+                        ]
+                        value: root.appearance.chatSpacing === "compact" ? "compact" : "comfortable"
+                        onActivated: v => root.appearance.chatSpacing = v
+                    }
+                }
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
+                    title: qsTr("Thread")
+                    description: qsTr("Beside keeps the chat on the screen. Full width shows the thread in place of the chat, until you go back.")
+                    Segmented {
+                        objectName: "chatThreadControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Thread")
+                        options: [
+                            { value: "beside", label: qsTr("Beside") },
+                            { value: "full", label: qsTr("Full width") }
+                        ]
+                        value: root.appearance.chatThread === "full" ? "full" : "beside"
+                        onActivated: v => root.appearance.chatThread = v
+                    }
+                }
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
+                    title: qsTr("Show Automated")
+                    description: qsTr("Newsletters, receipts and other mail from machines. When this is off, the mail stays in its folders and Find a chat still finds it.")
+                    Switch {
+                        objectName: "chatAutomatedSwitch"
+                        text: qsTr("Show Automated")
+                        hideLabel: true
+                        checked: root.appearance.chatAutomated
+                        onToggled: root.appearance.chatAutomated = checked
+                    }
+                }
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
+                    title: qsTr("Enter key")
+                    description: root.appearance.chatEnter === "send"
+                        ? qsTr("In the box under a chat. %1 adds a line.").arg(KeyLabel.text("Shift Enter"))
+                        : qsTr("In the box under a chat. %1 sends.").arg(KeyLabel.text(Keymap.hint("compose.send")))
+                    Segmented {
+                        objectName: "chatEnterControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Enter key")
+                        options: [
+                            { value: "line", label: qsTr("Adds a line") },
+                            { value: "send", label: qsTr("Sends") }
+                        ]
+                        value: root.appearance.chatEnter === "send" ? "send" : "line"
+                        onActivated: v => root.appearance.chatEnter = v
+                    }
+                }
             }
         }
         // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).

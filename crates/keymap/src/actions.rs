@@ -117,6 +117,8 @@ pub const ACTIONS: &[ActionDef] = &[
     action("calendar.editEvent", &[Calendar], &["E"]),
     // A composer.
     action("compose.send", &[Compose], &["Ctrl+Enter"]),
+    // Only in the box under a chat, and only where the person chose it (Settings › Appearance).
+    action("compose.sendWithEnter", &[Compose], &["Enter"]),
     action("compose.sendAndArchive", &[Compose], &["Ctrl+Alt+Enter"]),
     action("compose.sendLater", &[Compose], &["Ctrl+Shift+L"]),
     action("compose.popOut", &[Compose], &["Ctrl+Shift+Enter"]),
