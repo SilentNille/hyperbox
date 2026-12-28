@@ -19,8 +19,8 @@ use hyperbox_conformance::mail::{Fake, gmail_folders, new};
 use hyperbox_core::chats::Book;
 use hyperbox_core::contract::Error;
 use hyperbox_core::contract::model::{
-    AccountId, Address, DraftAttachment, Flags, Identity, MessageBody, MessageId, MessageMeta, ThreadId,
-    ThreadRow,
+    AccountId, Address, DraftAttachment, Flags, Identity, MessageBody, MessageId, MessageMeta,
+    ThreadId, ThreadRow,
 };
 use hyperbox_core::contract::query::Query;
 use hyperbox_core::contract::session::Session;
@@ -1520,15 +1520,16 @@ async fn a_mail_from_a_chat_goes_to_its_people_and_nobody_else() {
         account.id,
         sender::own_addresses(std::slice::from_ref(&account)),
     )]);
-    book.replace(
-        account.id,
-        vec![chat_thread_in(&row, &metas, &[]).unwrap()],
-    );
+    book.replace(account.id, vec![chat_thread_in(&row, &metas, &[]).unwrap()]);
     let chat = book.chats().remove(0);
     let to: Vec<&str> = chat.to.iter().map(|p| p.email.as_str()).collect();
     assert_eq!(
         to,
-        ["juergen@example.com", "Lina@Example.com", "sara@example.com"]
+        [
+            "juergen@example.com",
+            "Lina@Example.com",
+            "sara@example.com"
+        ]
     );
     assert_eq!(chat.from, "omar.alias@example.org");
 
@@ -1575,11 +1576,20 @@ async fn a_mail_from_a_chat_goes_to_its_people_and_nobody_else() {
         name: Some(name.into()),
         email: email.into(),
     };
-    assert_eq!(mail.from, person("Omar, \"Sales\"", "omar.alias@example.org"));
+    assert_eq!(
+        mail.from,
+        person("Omar, \"Sales\"", "omar.alias@example.org")
+    );
     let sent_to: Vec<&str> = mail.to.iter().map(|a| a.email.as_str()).collect();
     assert_eq!(sent_to, to, "one address for each person, no more");
-    assert!(mail.to.contains(&person("Jürgen Äßler", "juergen@example.com")));
-    assert!(mail.to.contains(&person("Haddad, Lina \"LH\"", "Lina@Example.com")));
+    assert!(
+        mail.to
+            .contains(&person("Jürgen Äßler", "juergen@example.com"))
+    );
+    assert!(
+        mail.to
+            .contains(&person("Haddad, Lina \"LH\"", "Lina@Example.com"))
+    );
     assert!(mail.cc.is_empty() && mail.bcc.is_empty());
     assert!(!mail.subject.contains(['\r', '\n']) && mail.subject.starts_with("Lunch"));
     assert!(body.text.unwrap().contains("Hi"));

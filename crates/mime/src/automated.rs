@@ -112,6 +112,7 @@ pub fn no_reply(address: &str) -> bool {
         .unwrap_or_default()
         .chars()
         .filter(|c| !matches!(c, '-' | '_' | '.'))
+        .map(|c| c.to_ascii_lowercase())
         .collect();
     local.starts_with("noreply")
         || local.starts_with("donotreply")
