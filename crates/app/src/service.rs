@@ -1312,6 +1312,18 @@ pub(crate) mod tests {
         )
     }
 
+    /// An Account that syncs with `session`, as after its setup.
+    pub(crate) async fn add_synced(s: &Service, account: Account, session: Session) -> AccountId {
+        let id = s.engine.add_account(account.clone()).await.unwrap();
+        s.accounts.send_modify(|map| {
+            map.insert(id, Account { id, ..account });
+        });
+        s.engine
+            .start(id, session, Duration::from_secs(3600))
+            .unwrap();
+        id
+    }
+
     /// The read connections keep their page cache budgets: the list the store's default, the
     /// shared reads and the calendar writer the small one.
     #[test]

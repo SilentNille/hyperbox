@@ -718,4 +718,186 @@ mod tests {
             assert_eq!(book.threads(&chat.key), contract.threads(&chat.key));
         }
     }
+
+    /// A server that has mail to give, and keeps what it is told. The first has a long chat.
+    fn server(tone: u8) -> hyperbox_core::contract::session::Session {
+        let source = match tone {
+            1 => hyperbox_demo::DemoSource::long_chat(),
+            _ => hyperbox_demo::DemoSource::new(tone),
+        };
+        hyperbox_core::contract::session::Session::single(std::sync::Arc::new(source))
+    }
+
+    /// The chats and their Threads of a new book that reads every Account of the store file.
+    async fn read_again(s: &Service) -> Book {
+        let accounts: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
+        let mut book = Book::default();
+        book.set_accounts(
+            (accounts.iter()).map(|a| (a.id, own_addresses(std::slice::from_ref(a)))),
+        );
+        book.set_merges(sets(&merges(), &accounts));
+        for a in accounts {
+            book.replace(a.id, read(s, a.id).await.unwrap());
+        }
+        book
+    }
+
+    /// Waits until the app's book is what a full read of the store file gives, and `there` holds.
+    async fn current(s: &Service, what: &str, there: impl Fn(&Book) -> bool) {
+        let all = |b: &Book| -> Vec<(Chat, Vec<ThreadId>)> {
+            let with = |c: Chat| (b.threads(&c.key), c);
+            b.chats()
+                .into_iter()
+                .map(with)
+                .map(|(t, c)| (c, t))
+                .collect()
+        };
+        for _ in 0..200 {
+            let fresh = read_again(s).await;
+            if there(&fresh) && all(&book()) == all(&fresh) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let (fresh, kept) = (all(&read_again(s).await), all(&book()));
+        let old: Vec<_> = kept.iter().filter(|c| !fresh.contains(c)).collect();
+        let missed: Vec<_> = fresh.iter().filter(|c| !kept.contains(c)).collect();
+        panic!("{what}: the chats are not current.\nold: {old:#?}\nmissed: {missed:#?}");
+    }
+
+    /// The app on a store file reads only the Threads that changed. After each change its chats
+    /// are those of a full read: mail that arrives, read, archive, delete and their Undo, a move
+    /// to Spam, a merge, a new Account and one that goes.
+    #[test]
+    fn the_chats_of_a_store_file_follow_every_change() {
+        use hyperbox_core::contract::model::FlagChanges;
+        use hyperbox_demo::demo_accounts;
+        // The app's one service is this test's own: nextest gives each test a process.
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("left out: it needs a process of its own (cargo nextest)");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        crate::service::set_mode(crate::service::Mode::Real {
+            data: dir.path().to_owned(),
+            offline: true,
+        });
+        let s = service();
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            shared();
+            // New Accounts, and their first mail.
+            let mut ids = Vec::new();
+            for account in demo_accounts().into_iter().take(2) {
+                let tone = account.tone;
+                ids.push(crate::service::tests::add_synced(s, account, server(tone)).await);
+                let n = ids.len();
+                current(s, "a new account", |b| {
+                    b.chats()
+                        .iter()
+                        .map(|c| c.account)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == n
+                })
+                .await;
+            }
+            let lina = "1/p/lina.haddad@example.com";
+            current(s, "a long chat", |b| b.threads(lina).len() > 100).await;
+
+            // Read and unread.
+            let threads = book().threads(lina);
+            let first = threads[0];
+            let message = s
+                .engine
+                .read(move |st| Ok(st.thread(first)?[0].0.id))
+                .await
+                .unwrap();
+            for seen in [false, true] {
+                let to = FlagChanges {
+                    seen: Some(seen),
+                    ..FlagChanges::default()
+                };
+                s.engine.set_flags(message, to).await.unwrap();
+                current(s, "read", |b| b.unread(lina).contains(&first) != seen).await;
+            }
+
+            // Archived mail stays in its chat, deleted mail leaves it, and Undo brings it back.
+            s.engine.archive(first).await.unwrap();
+            current(s, "archive", |b| b.threads(lina) == threads).await;
+            s.engine.unarchive(first).await.unwrap();
+            current(s, "Undo of archive", |b| b.threads(lina) == threads).await;
+            let places = s
+                .engine
+                .read(move |st| {
+                    Ok(st
+                        .thread(first)?
+                        .into_iter()
+                        .map(|(m, _)| (m.id, m.folders))
+                        .collect::<Vec<_>>())
+                })
+                .await
+                .unwrap();
+            s.engine.trash(first).await.unwrap();
+            current(s, "delete", |b| b.threads(lina) == threads[1..]).await;
+            s.engine.restore(places).await.unwrap();
+            current(s, "Undo of delete", |b| b.threads(lina) == threads).await;
+
+            // To Spam and back.
+            let account = ids[0];
+            let folders = s.engine.read(move |st| st.folders(account)).await.unwrap();
+            let role = |r| folders.iter().find(|f| f.role == Some(r)).unwrap().id;
+            let (inbox, spam) = (role(FolderRole::Inbox), role(FolderRole::Spam));
+            s.engine
+                .move_to(first, vec![spam], vec![inbox])
+                .await
+                .unwrap();
+            current(s, "Spam", |b| b.threads(lina) == threads[1..]).await;
+            s.engine
+                .move_to(first, vec![inbox], vec![spam])
+                .await
+                .unwrap();
+            current(s, "from Spam", |b| b.threads(lina) == threads).await;
+
+            // Two chats in one: new changes show in the merged chat too.
+            let other = (book().chats().into_iter())
+                .find(|c| {
+                    c.account == ids[0]
+                        && c.section == Section::People
+                        && c.people.len() == 1
+                        && c.key != lina
+                })
+                .unwrap();
+            let saved = saved_key(ids[0]).unwrap();
+            let both = threads.len() + book().threads(&other.key).len();
+            merges().join(&saved, "lina.haddad@example.com", &other.people[0].email);
+            let known: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
+            let made = sets(&merges(), &known);
+            change().set_merges(made);
+            current(s, "merge", |b| b.threads(lina).len() == both).await;
+            s.engine.trash(first).await.unwrap();
+            current(s, "delete in a merged chat", |b| {
+                b.threads(lina).len() == both - 1
+            })
+            .await;
+            merges().separate(&saved, "lina.haddad@example.com");
+            change().set_merges(Vec::new());
+            current(s, "separate", |b| b.threads(lina) == threads[1..]).await;
+
+            // An Account that goes takes its chats along; a new one with other mail comes.
+            s.remove_account(ids[1]).await.unwrap();
+            current(s, "an account went", |b| {
+                b.chats().iter().all(|c| c.account == ids[0])
+            })
+            .await;
+            let last = demo_accounts().remove(2);
+            let tone = last.tone;
+            let id = crate::service::tests::add_synced(s, last, server(tone)).await;
+            current(s, "another account", |b| {
+                b.chats().iter().any(|c| c.account == id)
+            })
+            .await;
+        });
+        run.block_on(s.engine.shutdown());
+    }
 }
