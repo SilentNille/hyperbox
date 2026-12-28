@@ -391,8 +391,8 @@ Item {
                 // The end: the mails on their way, as the messages they become.
                 header: Item {
                     width: rows.width
-                    // The pill with Undo sits over the end: a mail that leaves stands above it.
-                    readonly property bool pill: root.shownSends.some(m => m.status === "countdown" || m.status === "sending")
+                    // The pill sits over the end, with Undo or with why the mail waits: the mail stands above it.
+                    readonly property bool pill: root.shownSends.some(m => m.status !== "sent")
                     height: 12 + (pill ? 56 : 0) + (root.shownSends.length ? sent.implicitHeight : 0)
                     function settle() {
                         for (let i = 0; i < 3; ++i) {
