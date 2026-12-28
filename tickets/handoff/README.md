@@ -3,7 +3,7 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001 to T-007, T-017, T-018.
+- Done, merged, pushed: T-001 to T-008, T-017, T-018.
 - T-008: finished on the branch `ticket/008-send-from-chat`, not merged. It waits for a review of one question: can mail go to the wrong people?
 - T-009 to T-016: not started.
 
