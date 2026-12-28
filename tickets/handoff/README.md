@@ -3,9 +3,8 @@
 What the first session knew and had not merged. Read only the part for your ticket. Delete a part once it is in the code; delete the folder with the last part. The design is docs/adr/0031.
 
 ## State
-- Done, merged, pushed: T-001 to T-008, T-017, T-018.
-- Built on `chat-next`: T-009 to T-016. With them all features of chat mode are built.
-- The final test of `chat-next` is done (2026-12-28; the last line of each ticket's Log). Left: the merge into `main`, then the Linux workflow by hand (T-016). T-019 to T-026 come after it.
+- Done, merged into `main`, pushed: T-001 to T-018. With them all features of chat mode are built, and the final test is done (2026-12-28; the last line of each ticket's Log).
+- Left: the side tickets T-019 to T-026, and what needs real accounts or a real Linux desktop (in the Logs).
 
 ## Running things on this Mac
 - Try the app in Chat, with the demo's mail and no real account (in the project folder; quit with Cmd+Q, a closed window keeps it running):
