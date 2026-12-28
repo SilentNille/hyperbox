@@ -130,8 +130,11 @@ Window {
                 pane.stack.selectionIn(message, text => compose.openBeside(origin, kind, message, "", null, String(text ?? "").trim() ? String(text) : ""))
             }
             // Reply or Reply all, by the bar and the keys: Reply all only where there is more than one.
+            // The default one goes to the reply that is there (ComposeFlow.heldReply).
             function reply(all, message) {
-                answer(all && pane.stack.messageOf(message)?.can_reply_all === true ? "replyAll" : "reply", message)
+                const held = all === win.shell.defaultReplyAll ? compose.heldTo(message) : null
+                if (held) compose.openBeside(origin, held.kind, message)
+                else answer(all && pane.stack.messageOf(message)?.can_reply_all === true ? "replyAll" : "reply", message)
             }
 
             // R and Shift R, with Settings › Compose › Default reply as in ComposeFlow.replyByKey.

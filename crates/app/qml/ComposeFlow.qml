@@ -254,7 +254,7 @@ Item {
     }
     function openLine() {
         if (closedReply && inThread(closedReply.message)) show(closedReply)
-        else if (storedReply) open(storedReply.kind, storedReply.message)
+        else if (storedReply) open((heldReply(storedReply.message) ?? storedReply).kind, storedReply.message)
     }
     // Discard on the open reply box. A reply on its way to the Outbox stays with its send.
     function discardReply() {
@@ -576,16 +576,53 @@ Item {
         if (address) open("new", -1, address, null, "", via)
     }
     function reply(all) {
-        const target = keyTarget()
-        if (target !== -1) answer(all ? "replyAll" : "reply", target)
+        const target = answered()
+        if (target === -1) return
+        const held = all === defaultReplyAll ? heldReply(target) : null
+        if (held) open(held.kind, held.message)
+        else answer(all ? "replyAll" : "reply", target)
     }
     // Settings › Compose › Default reply: R is that reply and Shift R (`other`) the other one. A
     // message with nobody else to add gets Reply.
     property bool defaultReplyAll: false
     property var canReplyAllTo: id => true
+    // Chat mode, where the default reply changes with the chat (docs/adr/0031): R and the reply bar
+    // go to the reply that is there, with its own mode and people, and a reply out of sight never
+    // gets more people.
+    property bool keepsReplies: false
+    // The message that a key answers: with a box open its own, so no key takes its text to others.
+    function answered() {
+        return keepsReplies && replyState && inThread(replyState.message) ? replyState.message : keyTarget()
+    }
+    // The reply or forward to `message` that is there (open, closed or saved): { kind, message }, or null.
+    function heldTo(message) {
+        if (!keepsReplies) return null
+        const holds = s => !!s && s.kind !== "new" && s.message === message
+        // A send's draft is its pill's (storedReply).
+        const ours = id => !sends.records.some(r => String(r.draftId) === String(id))
+        return hosts().map(stateOf).concat([closedReply]).find(holds)
+            ?? Object.values(writes).find(w => !w.remove && holds(w.state) && ours(w.state.draftId))?.state
+            ?? drafts.find(d => holds(d) && ours(d.id)) ?? null
+    }
+    // The one of the open thread, whichever message it answers, else the one to `target`.
+    function heldReply(target) {
+        if (!keepsReplies) return null
+        return [replyState, closedReply].find(s => !!s && inThread(s.message)) ?? heldTo(storedReply?.message ?? target)
+    }
+    // A closed or saved reply that opens for `kind`.
+    function reopened(state, kind) {
+        const next = withReplyMode(state, kind)
+        const known = state.recipients.map(r => r.email.toLowerCase())
+        return keepsReplies && next.recipients.some(r => !known.includes(r.email.toLowerCase())) ? state : next
+    }
     function replyByKey(other) {
-        const target = keyTarget()
+        const target = answered()
         if (target === -1) return
+        const held = other ? null : heldReply(target)
+        if (held) {
+            open(held.kind, held.message)
+            return
+        }
         const all = defaultReplyAll !== other
         const kind = all && canReplyAllTo(target) ? "replyAll" : "reply"
         Analytics.count(kind === "replyAll" ? "reply_all" : "reply", "shortcut")
@@ -594,7 +631,7 @@ Item {
     // Reply to list (Ctrl Shift L): only to mail that came through a list people can post to.
     property var canReplyListTo: id => false
     function replyToList() {
-        const target = keyTarget()
+        const target = answered()
         if (target !== -1 && canReplyListTo(target)) answer("replyList", target)
     }
     // Focus is in the reply box, also on its buttons: its own keys (Ctrl Shift L) win.
@@ -615,7 +652,7 @@ Item {
         Composer.attachMessage(msg)
     }
     function forward() {
-        const target = keyTarget()
+        const target = answered()
         if (target === -1) return
         const blocked = forwardBlocked(target)
         if (blocked) notify(blocked)
@@ -798,13 +835,13 @@ Item {
             replyState = null
         }
         if (kind !== "new" && closedReply && closedReply.message === msg && inThread(msg)) {
-            show(withReplyMode(closedReply, kind))
+            show(reopened(closedReply, kind))
             return
         }
         if (kind !== "new") {
             const writing = Object.values(writes).find(w => !w.remove && w.state.kind !== "new" && w.state.message === msg)
             if (writing) {
-                show(withReplyMode(writing.state, kind))
+                show(reopened(writing.state, kind))
                 return
             }
             const saved = JSON.parse(Composer.draftsJson).find(d => d.message === msg && d.kind !== "new")
@@ -835,7 +872,7 @@ Item {
                 if (windows.includes(host)) {
                     raiseWindow(host)
                 } else {
-                    switchMode(host, kind)
+                    switchMode(host, reopened(fieldsOf(host, false), kind).kind)
                     popOut(host)
                 }
                 return
@@ -844,7 +881,7 @@ Item {
                 : Object.values(writes).find(w => !w.remove && w.state.kind !== "new" && w.state.message === msg)?.state
             if (writing) {
                 if (writing === closedReply) closedReply = null
-                openWindow(withReplyMode(writing, kind))
+                openWindow(reopened(writing, kind))
                 return
             }
             const saved = drafts.find(d => d.message === msg && d.kind !== "new")
@@ -2216,7 +2253,7 @@ Item {
             const wanted = flow.awaits(asked) ? flow.awaiting : null
             if (wanted) {
                 flow.awaiting = null
-                if (wanted.kind) state = flow.withReplyMode(state, wanted.kind)
+                if (wanted.kind) state = flow.reopened(state, wanted.kind)
             }
             flow.openSaved(state, wanted?.inWindow === true)
         }
