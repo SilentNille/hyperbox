@@ -9,17 +9,17 @@
 The box under the chat sends a new email to the chat's people from the chat's account.
 
 ## Tasks
-- [ ] Add the box: optional subject, text, Send, and a button for the full composer.
-- [ ] Use the first line as the subject when the subject is empty.
-- [ ] Show the recipients before sending.
-- [ ] In a group, the thread's main reply answers everyone.
-- [ ] Use the existing drafts, undo send and Outbox. Keep the text when sending fails or the chat changes.
-- [ ] Turn the box off for no-reply senders.
+- [x] Add the box: optional subject, text, Send, and a button for the full composer.
+- [x] Use the first line as the subject when the subject is empty.
+- [x] Show the recipients before sending.
+- [x] In a group, the thread's main reply answers everyone.
+- [x] Use the existing drafts, undo send and Outbox. Keep the text when sending fails or the chat changes.
+- [x] Turn the box off for no-reply senders.
 
 ## Done when
-- [ ] Tests check the exact From, To, Cc and subject for a person, a group and an alias.
-- [ ] A failed send loses no text.
-- [ ] The demo sends and undoes a message.
+- [x] Tests check the exact From, To, Cc and subject for a person, a group and an alias.
+- [x] A failed send loses no text.
+- [x] The demo sends and undoes a message.
 
 ## Log
 **What it does**
@@ -45,7 +45,14 @@ The box under the chat sends a new email to the chat's people from the chat's ac
 - The deliberate breaks showed that no test wrote more letters after the chat's people changed. Added.
 
 **Checks**
-@@CHECKS@@
+- New tests: `tst_ChatSend` (the From, To, Cc and subject of 7 mails read back from the server's copy: person, group, list, alias, other account, line breaks in the subject and the text), `tst_ChatDrafts`, `tst_ChatSendOffline`, `tst_ChatSendRefused`, `tst_ChatSendSignedOut`, `a_mail_from_a_chat_goes_to_its_people_and_nobody_else` in `compose_send.rs` (the bytes that leave: names with commas, quotes, umlauts and a hidden `Bcc:`, a Reply-To that differs, own addresses, a subject with line breaks), 4 in `core/chats.rs`, 1 in `chat_book.rs`.
+- Break tests: 18 in QML and 4 in Rust. 21 seen to fail. The last one (own addresses left in the chat's people) changes no mail, because `to` leaves them out a second time.
+- fmt passed. clippy on core, mime and hyperbox (all targets) passed with T-019's `collapsible_if` allowed.
+- Rust, core, mime and hyperbox: 845 run, 844 passed, 1 failed (`a_huge_file_stops_the_session`, T-019). The QML runner was left out. keymap: 69 of 69 passed.
+- QML, full run: 380 run, 377 passed, 3 failed: the quarantined `ComposeCcBcc`, `SettingsSending` and `ThreadFold`, at the steps that T-018 names.
+- Classic, `LayoutsApp` at 1440x900 against `target/chat-baseline`: the files are equal, dark and light.
+- Captures looked at in dark and light, wide and narrow (`.agent/captures/008/`, not in git): empty, writing, long text, group, 24 people, changed people, no-reply, sending, offline, refused.
+- The demo app (`hb.py run`) started with Chat on and stopped cleanly. Nobody clicked in it: no tool on this Mac can do that without taking the owner's keyboard. The demo's mail is sent and undone with real clicks and keys on the app's window by `tst_ChatDrafts`.
 
 **Open**
 - A sent mail shows in the chat only when the server's copy is there. Until then the pill and the Outbox show it (T-009).
