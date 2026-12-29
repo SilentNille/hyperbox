@@ -40,9 +40,7 @@ impl Platform for MacOS {
     /// every machine; a picture shows what the GPU draws at the screen's own scale.
     ///
     /// The macOS controls have no file dialog without the Cocoa platform; Fusion is Qt's style on
-    /// Linux. QML's garbage collector runs in one go: in slices it drops properties of live objects
-    /// (QTBUG-152364), on a Mac in a few tests of each full run, each time in other ones. So a test
-    /// here does not find that fault of the app.
+    /// Linux. QML's garbage collector runs in one go, as in the app (`configure_qt`).
     fn capture_stage(&self, of: Captured) -> CaptureStage {
         let window = CaptureStage {
             qt_platform: "cocoa",

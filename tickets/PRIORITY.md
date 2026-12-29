@@ -28,7 +28,7 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 19 | T-027 | Mail of unrelated people never shares a chat | P0 | High | L | T-009, T-013 | Seen with real mail. Mail could go to the wrong person. |
 | 20 | T-028 | Opening a chat clears its unread badge | P1 | High | S | T-027 | The owner found the badge confusing. |
 | 21 | T-026 | A draft that another device sent can be sent again | P1 | High | M | T-008 | The people get the mail twice. In Classic too. |
-| 22 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | A real fault in the app: a setting shows no value. Needs a decision of the owner. |
+| 22 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | The app has a workaround. Take it out with Qt 6.12.2. |
 | 23 | T-029 | Pin, rename and own sections | P1 | High | M | T-027 | Grouping matters most to the friend. |
 | 24 | T-030 | Advanced grouping | P2 | Medium | L | T-029 | Out of the way for everyone else. |
 | 25 | T-019 | The Rust gate passes on this Mac | P1 | Medium | S | T-002 | Found while T-017 was checked. |
