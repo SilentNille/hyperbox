@@ -95,6 +95,10 @@ Item {
         } else {
             entries.push({separator:true})
             if (!windowed) entries.push(openWindow(first))
+            if (!windowed && shell.chatActive) {
+                if (shell.chatTools) entries.push(action("toChat", qsTr("Move to another chat…"), "users"))
+                if (shell.chat.moved.some(m => m.thread === first.id)) entries.push(action("ownChat", qsTr("Move back to its chat"), "undo"))
+            }
             if (first.fromAddress) entries.push(fromSender(first.fromName, first.fromAddress))
             entries.push(action("savePdf", qsTr("Save as PDF"), "download", "", splitReason(first)))
             if (!windowed && !shell.chatActive) entries.push(action("select", qsTr("Select"), "check-square", Keymap.hint("mail.select")))
@@ -292,6 +296,8 @@ Item {
         case "unreadFrom": shell.stopAutoRead(messageThread); MailService.markUnreadFrom(messageThread, m.id, chat); return
         case "fromSender": shell.searchSender(m ? m.sender.email : c.fromAddress); return
         case "move": picker.rows = rows.slice(); picker.bulk = onChecked(rows); picker.query = ""; picker.open(); picker.input.forceActiveFocus(); return
+        case "toChat": shell.mergePicker.start(shell.chat, c.id); return
+        case "ownChat": shell.moveThread(shell.chat, c.id, ""); return
         case "openWindow": shell.openThreadWindow(c.id); return
         case "select": toggleSelection(c.id); return
         case "selectUnread": shell.selectUnread(); return

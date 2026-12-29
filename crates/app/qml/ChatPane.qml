@@ -463,6 +463,8 @@ Item {
                     readonly property string subject: (model.subject ?? "").trim()
                     // The entry above is from another day, or there is none.
                     readonly property bool newDay: root.dayOf(root.dateAt(index + 1, root.changes)) !== root.dayOf(model.date ?? 0)
+                    // The people of a thread that the person put here from another chat.
+                    readonly property string elsewhere: (root.chat?.moved ?? []).find(m => m.thread === threadId)?.people.join(", ") ?? ""
                     function askMenu(x, y, keyboard) { root.menuRequested(model.threadId, bubble, x, y, keyboard) }
                     width: ListView.view.width
                     height: column.implicitHeight + (newDay ? day.lineHeight + 20 : 0)
@@ -514,7 +516,7 @@ Item {
                             ColumnLayout {
                                 id: message
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), root.widest)
+                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth), movedNote.visible ? Math.ceil(movedNote.implicitWidth) : 0), root.widest)
                                 // A part of the row stays free, so the two sides show.
                                 Layout.leftMargin: entry.atRight ? root.sideRoom : 0
                                 Layout.rightMargin: entry.atRight ? 0 : root.sideRoom
@@ -548,6 +550,18 @@ Item {
                                         color: Theme.accentSolid
                                     }
                                 }
+                                // A reply goes to them, not to the people of this chat.
+                                Label {
+                                    id: movedNote
+                                    objectName: "chatMoved"
+                                    visible: entry.elsewhere !== ""
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: entry.atRight ? Text.AlignRight : Text.AlignLeft
+                                    style: Theme.text.caption
+                                    color: Theme.fgSubtle
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Moved here. With %1").arg(entry.elsewhere)
+                                }
                                 T.AbstractButton {
                                     id: bubble
                                     objectName: "chatEntry"
@@ -567,7 +581,7 @@ Item {
                                     bottomInset: root.flat ? -root.entryMargin : 0
                                     implicitWidth: implicitContentWidth + leftPadding + rightPadding
                                     implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                                    Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", entry.subject,
+                                    Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", movedNote.visible ? movedNote.text : "", entry.subject,
                                         entry.model.openerText ?? "", replyCount.visible ? replyCount.text : ""].filter(part => part !== "").join(", ")
                                     onClicked: {
                                         root.focusMessages(Qt.MouseFocusReason)

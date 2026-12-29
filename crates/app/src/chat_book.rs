@@ -77,6 +77,11 @@ pub mod qobject {
         #[qinvokable]
         fn marked(self: &ChatBook, key: &QString, automated: bool) -> QString;
 
+        /// The settings' text with the thread, which the chat `key` holds, in the chat `to` of its
+        /// account, or in its own chat again (an empty `to`).
+        #[qinvokable]
+        fn moved(self: &ChatBook, key: &QString, thread: f64, to: &QString) -> QString;
+
         /// The person's pins, names and sections, as the settings have them
         /// (`hyperbox_core::arrange`). A book without them has the chats by kind.
         #[qinvokable]
@@ -106,7 +111,7 @@ use std::sync::{
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use hyperbox_core::arrange::{Arrangement, Choice};
-use hyperbox_core::chats::{Book, Chat, ChatMessage, ChatThread, Opener, Section};
+use hyperbox_core::chats::{Book, Chat, ChatMessage, ChatThread, Opener, Section, people_in};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
     Account, AccountId, Address, FolderId, FolderRole, MessageBody, MessageId, MessageMeta,
@@ -169,15 +174,14 @@ fn merges() -> MutexGuard<'static, Merges> {
     merges.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The merges of the accounts that are here. An id with another address is another account.
-fn groups<'a>(
-    merges: &Merges,
-    accounts: impl IntoIterator<Item = &'a Account>,
-) -> Vec<Vec<String>> {
+/// Gives the book the merges and the moved Threads of the accounts that are here. An id with another
+/// address is another account.
+fn apply<'a>(book: &mut Book, merges: &Merges, accounts: impl IntoIterator<Item = &'a Account>) {
     let accounts: Vec<_> = (accounts.into_iter())
         .map(|a| (a.id, account_key(a.id.0, &a.address)))
         .collect();
-    merges.groups(&accounts)
+    book.set_merges(merges.groups(&accounts));
+    book.set_moves(merges.moves(&accounts));
 }
 
 /// The account and the address of the key of a chat with one person; `None` for a group, a sender
@@ -234,9 +238,12 @@ pub(crate) fn keep_in(key: &str, ids: &mut Vec<ThreadId>) {
     ids.retain(|id| book.holds(key, *id) && !book.is_split(*id));
 }
 
-/// The chats that a Thread with these Messages is in: `Book::split`. Empty for a whole one, and
+/// The chats that the Thread with these Messages is in: `Book::split`. Empty for a whole one, and
 /// before the first `ChatBook` is made.
-pub(crate) fn split(messages: &[(MessageMeta, MessageBody)]) -> Vec<(String, Vec<MessageId>)> {
+pub(crate) fn split(
+    thread: ThreadId,
+    messages: &[(MessageMeta, MessageBody)],
+) -> Vec<(String, Vec<MessageId>)> {
     let (Some(shared), Some((first, _))) = (SHARED.get(), messages.first()) else {
         return Vec::new();
     };
@@ -245,17 +252,21 @@ pub(crate) fn split(messages: &[(MessageMeta, MessageBody)]) -> Vec<(String, Vec
         .collect();
     found.sort_by_key(|m| (m.date, m.id));
     let book = shared.book.read().unwrap_or_else(PoisonError::into_inner);
-    book.split(first.account, &found)
+    book.split(first.account, thread, &found)
 }
 
 /// Which of these Messages of one Thread the chat `key` has: `None` for all of them, also
 /// without a chat (an empty key). A split Thread that the chat has nothing of gives an empty
 /// list, so an action from there changes nothing.
-pub(crate) fn only(key: &str, messages: &[(MessageMeta, MessageBody)]) -> Option<Vec<MessageId>> {
+pub(crate) fn only(
+    key: &str,
+    thread: ThreadId,
+    messages: &[(MessageMeta, MessageBody)],
+) -> Option<Vec<MessageId>> {
     if key.is_empty() {
         return None;
     }
-    let parts = split(messages);
+    let parts = split(thread, messages);
     if parts.is_empty() {
         return None;
     }
@@ -272,7 +283,7 @@ pub(crate) async fn part(s: &Service, thread: ThreadId, key: String) -> Result<P
         None
     } else {
         (s.engine)
-            .read(move |store| Ok(only(&key, &store.thread(thread)?)))
+            .read(move |store| Ok(only(&key, thread, &store.thread(thread)?)))
             .await?
     };
     Ok(Part { thread, only })
@@ -288,7 +299,7 @@ pub(crate) fn fit(store: &dyn Store, key: &str, rows: &mut [ThreadRow]) -> Resul
     };
     for (row, _) in rows.iter_mut().zip(shared).filter(|(_, shared)| *shared) {
         let messages = store.thread(row.id)?;
-        if let Some(ids) = only(key, &messages) {
+        if let Some(ids) = only(key, row.id, &messages) {
             let theirs = messages.iter().map(|(m, _)| m);
             narrow(row, theirs.filter(|m| ids.contains(&m.id)));
         }
@@ -335,7 +346,7 @@ async fn keep_current(s: &'static Service) {
         {
             let mut book = change();
             book.set_accounts(own.collect::<Vec<_>>());
-            book.set_merges(groups(&merges(), &known));
+            apply(&mut book, &merges(), &known);
         }
         let mut error = String::new();
         // Also before a read of everything: what is written from here on is for the next one.
@@ -468,7 +479,7 @@ pub(crate) async fn openers(s: &Service, key: &str, ids: Vec<ThreadId>) -> Resul
             let mut found = Vec::new();
             for id in shared {
                 let messages = store.thread(id)?;
-                let only = only(&key, &messages);
+                let only = only(&key, id, &messages);
                 let has = |m: &&MessageMeta| only.as_ref().is_none_or(|ids| ids.contains(&m.id));
                 let metas = messages.iter().map(|(meta, _)| meta);
                 found.extend(opener_in(id, metas.filter(has)));
@@ -735,7 +746,7 @@ impl qobject::ChatBook {
             let mut book = change();
             let mut merges = merges();
             *merges = Merges::parse(&text.to_string());
-            book.set_merges(groups(&merges, accounts.borrow().values()));
+            apply(&mut book, &merges, accounts.borrow().values());
         }
         // The first read is still to come: it has the merges too.
         shared().reads.send_if_modified(|r| {
@@ -790,6 +801,21 @@ impl qobject::ChatBook {
                 Kind::Person
             };
             merges.mark(&saved, email, kind);
+        }
+        QString::from(merges.to_text().as_str())
+    }
+
+    fn moved(&self, key: &QString, thread: f64, to: &QString) -> QString {
+        let mut merges = merges().clone();
+        let (thread, to) = (ThreadId(thread as i64), to.to_string());
+        let book = book();
+        if let Some(home) = book.home(&key.to_string(), thread)
+            && let Some(account) = account_of(&home)
+            && let Some(saved) = saved_key(account)
+            && (to.is_empty() || account_of(&to) == Some(account))
+        {
+            let to = to.split_once('/').map(|(_, to)| to);
+            merges.move_thread(&saved, thread, people_in(&home), to);
         }
         QString::from(merges.to_text().as_str())
     }

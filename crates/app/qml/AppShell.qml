@@ -153,6 +153,16 @@ AppFrame {
         chatMergesRequested(chatList.book.marked(chat.key, automated))
         if (chatKey === chat.key) openChat(chat.key, -1, chatVisited === chat.key)
     }
+    // The thread shows in the chat `to`, or in its own one again (an empty `to`). Its mail and who a
+    // reply goes to stay as they are.
+    function moveThread(chat, thread, to) {
+        const before = chatMerges
+        chatMergesRequested(chatList.book.moved(chat.key, thread, to))
+        if (chatMerges === before) return
+        compose.showToast({ message: to ? qsTr("Moved the thread to another chat") : qsTr("Moved the thread back to its chat"), icon: "move",
+                            action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true },
+            () => chatMergesRequested(before))
+    }
     // The chat that the person opened, while it is on show; empty for one that opened by itself.
     property string chatVisited: ""
     // Its threads that this visit read, by id: their dots stay until the person leaves the chat.
@@ -257,7 +267,9 @@ AppFrame {
     // Settings › Compose › Default reply: R and the main reply buttons reply to all.
     property bool defaultReplyAll: false
     // In a group's chat they do too: a reply is for everyone in the chat.
-    readonly property bool replyAllFirst: defaultReplyAll || (chatActive && chat.people.length > 1)
+    // A thread that the person moved there is for its own people.
+    readonly property var movedThread: chat?.moved.find(m => m.thread === currentThread) ?? null
+    readonly property bool replyAllFirst: defaultReplyAll || (chatActive && (movedThread ?? chat).people.length > 1)
     // Settings › Advanced › Text editor (Main's `advancedSettings`), for the composers.
     property QtObject editorSettings: null
     signal editorSettingsRequested()
@@ -2641,7 +2653,8 @@ AppFrame {
         }
     }
     readonly property alias mergePicker: mergePicker
-    ChatMerge { id: mergePicker; accounts: root.chatTools ? root.accounts : []; onChosen: (chat, other) => root.mergeChats(chat, other) }
+    ChatMerge { id: mergePicker; accounts: root.chatTools ? root.accounts : []; onChosen: (chat, other) => root.mergeChats(chat, other)
+        onThreadChosen: (chat, thread, other) => root.moveThread(chat, thread, other) }
     // One chat in the list's place.
     Loader {
         id: chatPaneLoader

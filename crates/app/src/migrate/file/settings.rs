@@ -248,7 +248,7 @@ fn valid(kind: Kind, value: &Value) -> Option<Value> {
             Some(json!(Value::Object(map).to_string()))
         }
         Chats => Some(json!(Arrangement::parse(text(value)?).to_text())),
-        Merged => Some(json!(Merges::parse(text(value)?).to_text())),
+        Merged => Some(json!(Merges::parse(text(value)?).portable().to_text())),
     }
 }
 

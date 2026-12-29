@@ -823,7 +823,7 @@ impl qobject::ThreadReader {
                     let own: Vec<_> = own.iter().map(String::as_str).collect();
                     let mut reader = view::reader(&messages, &account, &folders, &own);
                     reader.no_reply = no_reply;
-                    reader.chats = view::chat_parts(&messages, &folders);
+                    reader.chats = view::chat_parts(id, &messages, &folders);
                     let json = serde_json::to_string(&reader)
                         .map_err(|e| Error::Invalid(e.to_string()))?;
                     let newest = messages

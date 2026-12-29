@@ -5,15 +5,16 @@
 //! The same text has what else the person says about who a chat is with: `"senders": {"<account>":
 //! {"news@example.com": "person"}}` for senders that Hyperbox took for the wrong kind, and
 //! `"across": [[["<account>", "lina@example.com"], ["<other account>", "lina@example.com"]]]` for one
-//! person who writes to more than one account.
+//! person who writes to more than one account, and `"moves": {"<account>": [{"thread": 12, "from":
+//! "omar@example.org", "to": "p/lina@example.com"}]}` for a Thread that shows in another chat.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::chats::{Section, key, plain};
-use crate::contract::model::AccountId;
+use crate::contract::model::{AccountId, ThreadId};
 
 /// The addresses of one person, as the grouping compares them.
 pub type Set = BTreeSet<String>;
@@ -33,11 +34,36 @@ pub struct Merges {
     senders: BTreeMap<String, BTreeMap<String, Kind>>,
     /// One person in more than one account: the key of each account, and the address there.
     across: Vec<BTreeSet<(String, String)>>,
+    /// One for each Thread and `from`.
+    moves: BTreeMap<String, Vec<Move>>,
+}
+
+/// A Thread that the person put in another chat of its account. It is about this computer only: a
+/// Thread has another id elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Move {
+    thread: i64,
+    /// The people of the chat that the Thread, or this part of it, is in on its own. An id that
+    /// names another Thread by now (a new store) moves nothing.
+    from: String,
+    /// The key of the other chat, without its account.
+    to: String,
+}
+
+/// By account, Thread and the people of its own chat: the key of the chat that it shows in.
+pub type Moves = HashMap<(AccountId, ThreadId, String), String>;
+
+/// A chat can say who it is with by its key alone. An address in quotes can have a comma, and would
+/// name somebody else.
+fn names_people(to: &str) -> bool {
+    let people = to.strip_prefix("p/").or_else(|| to.strip_prefix("a/"));
+    people.is_some_and(|p| !p.contains('"') && p.split(',').all(|email| email.contains('@')))
 }
 
 /// The names of `Merges::senders` and `Merges::across` in the settings: no account has a key like it.
 const SENDERS: &str = "senders";
 const ACROSS: &str = "across";
+const MOVES: &str = "moves";
 
 impl Merges {
     /// What the settings hold. A part that is no merge is left out.
@@ -61,6 +87,19 @@ impl Merges {
             }
         }
         let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let mut moves = BTreeMap::new();
+        if let Some(Value::Object(of)) = accounts.remove(MOVES) {
+            for (account, all) in of {
+                let all = list(&all).into_iter();
+                let all: Vec<Move> = all
+                    .filter_map(|m| Move::deserialize(m).ok())
+                    .filter(|m| names_people(&m.to))
+                    .collect();
+                if !all.is_empty() {
+                    moves.insert(account, all);
+                }
+            }
+        }
         let across = accounts.remove(ACROSS).unwrap_or_default();
         let across = unite(list(&across).iter().map(|set| {
             let member = |m: &Value| {
@@ -82,6 +121,7 @@ impl Merges {
             sets: accounts.filter(|(_, sets)| !sets.is_empty()).collect(),
             senders,
             across,
+            moves,
         }
     }
 
@@ -92,6 +132,9 @@ impl Merges {
         }
         if !self.across.is_empty() {
             all[ACROSS] = json!(self.across);
+        }
+        if !self.moves.is_empty() {
+            all[MOVES] = json!(self.moves);
         }
         all.to_string()
     }
@@ -132,6 +175,42 @@ impl Merges {
             keys
         };
         unite(groups).into_iter().map(order).collect()
+    }
+
+    /// The moved Threads of the accounts that are here.
+    pub fn moves(&self, accounts: &[(AccountId, String)]) -> Moves {
+        let of = |(id, account): &(AccountId, String)| {
+            let id = *id;
+            let moves = self.moves.get(account).into_iter().flatten();
+            moves.map(move |m| {
+                let to = format!("{}/{}", id.0, m.to);
+                ((id, ThreadId(m.thread), m.from.clone()), to)
+            })
+        };
+        accounts.iter().flat_map(of).collect()
+    }
+
+    /// Shows the Thread in the chat `to` (a key without its account), or in its own one again.
+    /// `from` has the people of its own chat.
+    pub fn move_thread(&mut self, account: &str, thread: ThreadId, from: &str, to: Option<&str>) {
+        let moves = self.moves.entry(account.to_owned()).or_default();
+        moves.retain(|m| (m.thread, m.from.as_str()) != (thread.0, from));
+        if let Some(to) = to.filter(|to| names_people(to)) {
+            moves.push(Move {
+                thread: thread.0,
+                from: from.to_owned(),
+                to: to.to_owned(),
+            });
+        }
+        if moves.is_empty() {
+            self.moves.remove(account);
+        }
+    }
+
+    /// Without what is about this computer only.
+    pub fn portable(mut self) -> Self {
+        self.moves.clear();
+        self
     }
 
     /// Says what the sender is, for all their mail.
@@ -315,6 +394,45 @@ mod tests {
         assert_eq!(m, Merges::default());
         let broken = r#"{"across":[[["one","a@x"]],[["one","a@x"],["two",""],7],4]}"#;
         assert_eq!(Merges::parse(broken), Merges::default());
+    }
+
+    #[test]
+    fn a_thread_moves_to_a_chat_that_its_key_can_name_and_back() {
+        let here = [(AccountId(1), "one".to_owned())];
+        let mut m = Merges::default();
+        let to = "p/lina@example.com";
+        m.move_thread(
+            "one",
+            ThreadId(5),
+            "omar@example.org",
+            Some("p/x@example.com"),
+        );
+        m.move_thread("one", ThreadId(5), "omar@example.org", Some(to));
+        m.move_thread("one", ThreadId(5), "sara@example.org", Some(to));
+        m.move_thread("two", ThreadId(6), "omar@example.org", Some(to));
+        assert_eq!(Merges::parse(&m.to_text()), m);
+        let moves = m.moves(&here);
+        let of = |from: &str| moves.get(&(AccountId(1), ThreadId(5), from.to_owned()));
+        assert_eq!(moves.len(), 2);
+        for from in ["omar@example.org", "sara@example.org"] {
+            assert_eq!(of(from).unwrap(), "1/p/lina@example.com");
+        }
+        assert_eq!(m.clone().portable(), Merges::default());
+        m.move_thread("one", ThreadId(5), "omar@example.org", None);
+        assert_eq!(m.moves(&here).len(), 1);
+        // A comma in quotes would make two people of one.
+        for bad in [
+            "p/",
+            "p/\"a@x,b\"@example.com",
+            "x/a@example.com",
+            "",
+            "p/a@example.com,",
+        ] {
+            m.move_thread("one", ThreadId(5), "sara@example.org", Some(bad));
+            assert!(m.moves(&here).is_empty(), "{bad}");
+            let text = json!({"moves": {"one": [{"thread": 5, "from": "a", "to": bad}, 7]}});
+            assert_eq!(Merges::parse(&text.to_string()), Merges::default());
+        }
     }
 
     #[test]
