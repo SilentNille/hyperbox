@@ -12,9 +12,7 @@ use hyperbox_core::contract::model::{
     Account, AccountId, Address, Draft, Flags, FolderRole, MailBackend,
 };
 use hyperbox_core::contract::session::Session;
-use hyperbox_core::contract::source::{
-    Change, Changes, RemoteFolder, RemoteMessage, SyncCursor,
-};
+use hyperbox_core::contract::source::{Change, Changes, RemoteFolder, RemoteMessage, SyncCursor};
 use hyperbox_sync::{
     DEFAULT_POLL, DEFAULT_UNDO_WINDOW, EditorDraft, Engine, OutboxId, OutboxState,
 };
@@ -54,7 +52,11 @@ fn editor(account: AccountId, revision: i64) -> EditorDraft {
         updated: soon(0).unwrap(),
         editor: format!("editor-{revision}"),
         summary: json!({ "id": KEY, "revision": revision }).to_string(),
-        content: draft_of(address("omar@example.org"), address("lina@example.com"), revision),
+        content: draft_of(
+            address("omar@example.org"),
+            address("lina@example.com"),
+            revision,
+        ),
     }
 }
 
@@ -199,7 +201,12 @@ async fn a_draft_with_its_copy_in_sent_goes() {
         let app = mirrored(account).await;
         phone_takes(&app.fake);
         let folder = role(&app.fake, FolderRole::Sent);
-        sync(&app, vec![deleted(COPY), copy(&app.fake, "s1", folder, false)], "c3").await;
+        sync(
+            &app,
+            vec![deleted(COPY), copy(&app.fake, "s1", folder, false)],
+            "c3",
+        )
+        .await;
         assert_eq!(text(&app).await, None);
         assert_eq!(lost(&app.engine).await, None);
     }
@@ -232,7 +239,12 @@ async fn newer_words_stay_and_say_so() {
     phone_takes(&app.fake);
     app.fake.script().down = None;
     let folder = role(&app.fake, FolderRole::Sent);
-    sync(&app, vec![deleted(COPY), copy(&app.fake, "s1", folder, false)], "c3").await;
+    sync(
+        &app,
+        vec![deleted(COPY), copy(&app.fake, "s1", folder, false)],
+        "c3",
+    )
+    .await;
     run_for(60).await;
     assert_eq!(text(&app).await.as_deref(), Some("editor-2"));
     assert_eq!(lost(&app.engine).await, Some(true));

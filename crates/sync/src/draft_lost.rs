@@ -353,7 +353,10 @@ impl Worker {
                 .call(move |s| mark(&mut s.queue, account, &key, &location, sent))
                 .await?;
             let Some(stopped) = marked else { continue };
-            log::info!("account {}: the server's copy of a draft is gone", account.0);
+            log::info!(
+                "account {}: the server's copy of a draft is gone",
+                account.0
+            );
             self.emit(Event::DraftsChanged { account });
             if let Some(id) = stopped {
                 self.send_failed(id, &Error::Invalid(WHY.into()), false);

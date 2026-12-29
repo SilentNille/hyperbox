@@ -306,15 +306,16 @@ Item {
             root.settleChat()
         }
     }
-    // A draft that the store on this device lost with no word from here (an agent discarded it) goes
-    // from its box too. Words written since then stay, as a new draft. It does not cover another
-    // device that sends the server's copy: the store keeps the local draft then, and so does the box.
+    // A draft that the store lost with no word from here (an agent discarded it, or another device
+    // sent it) goes from its box too. Words written since then stay, as a new draft that asks before
+    // it is sent. When only the server's copy is gone, the store and the box keep the draft
+    // (`flow.lost`).
     function settleDraft(key) {
         const state = states[key]
         const was = gone[state?.draftId]
         if (was === undefined || flow.savedDraft(state.draftId) || flow.sends.submitting(state.key)) return
         if (dirty[key] || flow.revision(state) > was) {
-            put(key, Object.assign({}, state, { draftId: Composer.newDraftId(), revision: 0 }))
+            put(key, Object.assign({}, state, { draftId: Composer.newDraftId(), revision: 0, lost: true }))
             return edited(key)
         }
         if (chat && keysOf(chat).includes(key)) setAside(chat, state)

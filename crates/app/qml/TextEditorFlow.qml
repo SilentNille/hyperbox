@@ -54,14 +54,18 @@ Item {
     }
     function notice(state) {
         const s = sessionOf(state?.draftId)
-        if (!s) return ""
+        if (!s) return compose.lost(state) ? compose.lostText : ""
         if (s.status === "notStarted") return s.problem
         if (s.status === "handedOff")
             return qsTr("%1 runs in its own window. Each save fills in this message. Press Done when you finish.").arg(s.subject)
         return qsTr("Writing in %1. Each save fills in this message. Nothing is sent until you press Send.").arg(s.name)
     }
-    function noticeTone(state) { return sessionOf(state?.draftId)?.status === "notStarted" ? "danger" : "" }
-    function noticeIcon(state) { return sessionOf(state?.draftId)?.status === "notStarted" ? "alert" : "square-code" }
+    // With no session the notice is of a draft that lost its server copy.
+    function noticeTone(state) {
+        const s = sessionOf(state?.draftId)
+        return !s ? "warning" : s.status === "notStarted" ? "danger" : ""
+    }
+    function noticeIcon(state) { return (sessionOf(state?.draftId)?.status ?? "notStarted") === "notStarted" ? "alert" : "square-code" }
     function noticeAction(state) {
         const status = sessionOf(state?.draftId)?.status ?? ""
         return status === "notStarted" ? qsTr("Open settings") : status === "handedOff" ? qsTr("Done")
