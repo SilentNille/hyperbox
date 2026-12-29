@@ -28,3 +28,30 @@ With `QV4_GC_TIMELIMIT=0` (a collection runs in one go) none of them failed. Whi
 - [ ] The five tests above pass 10 times in a row in the way the app runs.
 
 ## Log
+- 2026-12-29, **blocked: a decision for the owner**. No code changed.
+- The fault, with `QV4_GC_TIMELIMIT=5`, 3 runs: `tst_Settings` failed 3 of 3, `tst_UsageDataSettings` 2 of 3.
+- The Linux build uses Qt 6.12.0 too (`packaging/appimage/Dockerfile`), so it has the fault.
+- Qt's bug report names 6.12.2 as the first 6.12 version with the fix (planned for 2027-01-14). 6.12.1 is not in its list.
+- How long a collection takes in one go (`QV4_GC_TIMELIMIT=0`). Demo with the long chat, a real window at 120 Hz on this Mac, about 50 s of scrolling, changing chats and opening Settings. The times are the steps that Qt logs (`QT_LOGGING_RULES="qt.qml.gc.*=true"`), added up per collection. One run each. "Later" is after the first 5 s.
+
+| Run | Collections | Median, all | Median, later | Worst | Longer than 4.17 ms | Longer than 16.7 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Long chat | 16 | 16.1 ms | 27.9 ms | 28.6 ms | 11 | 7 |
+| Long chat, 10,000 rows | 17 | 14.6 ms | 29.4 ms | 31.6 ms | 12 | 8 |
+| Long chat, Settings never opened | 13 | 7.6 ms | 19.6 ms | 27.4 ms | 8 | 4 |
+
+- So a collection does not fit in a frame at 60 Hz: it costs about two frames, once in about 8 s of constant use (9 to 13 s without Settings).
+- Frames of the same session without the log, of 5508 (one run each, so small differences mean nothing):
+
+| Run | Limit | Longer than 20 ms | Longer than 33 ms | Worst while scrolling |
+| --- | --- | ---: | ---: | ---: |
+| 10,000 rows | Qt's default | 65 | 31 | 104 ms |
+| 10,000 rows | 0 | 62 | 30 | 143 ms |
+| Long chat | Qt's default | 32 | 9 | 28 ms |
+
+  With 10,000 rows, one go shows no more slow frames than Qt's default: other work causes most of them. Opening Settings takes 235 to 250 ms with both.
+- Options:
+  1. **Recommended**: set the limit to 0 at the app's start for Qt 6.12.0 and 6.12.1, and take it out with Qt 6.12.2. A pause of two frames now and then is a smaller fault than a setting without a value or a button that does nothing.
+  2. Wait for Qt 6.12.2, and its WebEngine build. The fault stays in the app until then.
+  3. Repair place by place. It does not end: each change of the QML moves the fault.
+- Not run: the five tests 10 times, fmt, clippy, Rust tests and the full QML run, because nothing changed in the app.

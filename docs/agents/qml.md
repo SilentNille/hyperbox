@@ -83,6 +83,7 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 
 ## Garbage collector
 - Qt 6.12.0's incremental collector can drop the wrapper of a live non-visual object (an animation, a `QtObject`, a `Timer`) or of a control (`IconButton`: "Cannot find member data" on a line nobody touched) made while a collection ran (QTBUG-152364). Its QML properties then read undefined. Keep state that must stay on an item. To find such a case, run with `QV4_GC_TIMELIMIT=0` (the failure goes) and put a probe `QtObject { property var v: 1 }` beside the suspect.
+- Qt's report names 6.12.2 as the first 6.12 version with the fix. To measure collections, run with `QT_LOGGING_RULES="qt.qml.gc.*=true"` and add up the `Performed … in … microseconds` lines from `MarkStart` to `Invalid`. In one go (`QV4_GC_TIMELIMIT=0`) a collection of the whole app takes 20 to 30 ms on a fast Mac.
 - `Cannot find member data` on a QtObject: its JavaScript storage is gone while the QObject lives. Touch such state only while it is in use (`NavStack.stopSwipe`).
 
 ## Screens and pixels
