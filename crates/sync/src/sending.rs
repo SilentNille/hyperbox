@@ -65,7 +65,7 @@ impl Drop for Claim {
 }
 
 impl Worker {
-    fn outbox_event(&self, id: OutboxId, state: OutboxState) {
+    pub(crate) fn outbox_event(&self, id: OutboxId, state: OutboxState) {
         self.emit(Event::Outbox {
             id,
             account: self.account,
@@ -73,7 +73,7 @@ impl Worker {
         });
     }
 
-    fn send_failed(&self, outbox: OutboxId, error: &Error, retrying: bool) {
+    pub(crate) fn send_failed(&self, outbox: OutboxId, error: &Error, retrying: bool) {
         self.emit(Event::SendFailed {
             account: self.account,
             outbox,

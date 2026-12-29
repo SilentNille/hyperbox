@@ -334,6 +334,19 @@ Item {
                         .filter(line => line !== "").join("\n")
                     Accessible.role: Accessible.AlertMessage
                 }
+                Label {
+                    objectName: "chatLost"
+                    visible: root.drafts.flow.lost(root.state)
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    Layout.rightMargin: 14
+                    Layout.topMargin: 4
+                    style: Theme.text.caption
+                    color: Theme.warning
+                    wrapMode: Text.Wrap
+                    text: root.drafts.flow.lostText
+                    Accessible.role: Accessible.AlertMessage
+                }
                 T.TextField {
                     id: subject
                     objectName: "chatSubject"

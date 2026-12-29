@@ -140,6 +140,9 @@ pub struct Worker {
     /// `flush_queue` of this round stopped at a server error that did not count: a sync that
     /// works after it shows that the server works, and the job's next error counts.
     pub(crate) jobs_wait_for_sync: AtomicBool,
+    /// The drafts whose server copy was not at its place, by key, and when (ms): they wait for a
+    /// sync that began later (`draft_lost.rs`).
+    pub(crate) doubted: Mutex<HashMap<String, i64>>,
 }
 
 impl Worker {
@@ -392,6 +395,7 @@ impl Worker {
     pub(crate) async fn local_work(&self) -> Result<()> {
         self.signals.take_kick();
         let _guard = self.signals.page_gate.lock().await;
+        self.check_leaving().await?;
         self.send_due().await?;
         self.retire_drafts().await?;
         self.flush_queue().await?;

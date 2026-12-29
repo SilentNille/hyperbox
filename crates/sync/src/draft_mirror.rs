@@ -86,6 +86,17 @@ impl Worker {
             };
             let key = pending.key;
             let revision = pending.revision;
+            // Newer words must not cover up that another app took the copy they replace.
+            if pending.draft.is_some() {
+                match self.copy_in_doubt(&key).await {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(e @ (Error::Invalid(_) | Error::Rejected(_) | Error::Parse(_))) => {
+                        log::info!("account {}: a draft's server copy: {e}", account.0);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             let lookup = key.clone();
             let mirror = self
                 .db
@@ -113,6 +124,10 @@ impl Worker {
                 Ok(Some(bytes)) => Some((bytes.len() as i64, now)),
                 _ => None,
             };
+            let replaced = key.clone();
+            self.db
+                .call(move |s| s.queue.replacing(account, &replaced, now))
+                .await?;
             let outcome = match raw {
                 Ok(None) if !mirror.attempted => Ok(None),
                 Ok(raw) => self.source.mirror_draft(&mirror, raw.as_deref()).await,
@@ -166,7 +181,7 @@ fn confirm(
     let changed = tx
         .execute(
             "UPDATE draft_mirrors SET location=?1, location_revision=?2
-         WHERE account=?3 AND key=?4 AND location IS NOT ?1",
+         WHERE account=?3 AND key=?4 AND (location IS NOT ?1 OR location_revision IS NULL)",
             params![location, revision, account.0, key],
         )
         .db()?

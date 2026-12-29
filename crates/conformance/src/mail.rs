@@ -48,6 +48,8 @@ pub struct Script {
     /// refuses as the contract's default does.
     pub no_draft_mirror: bool,
     pub mirrored: Vec<(i64, Option<Vec<u8>>)>,
+    /// The id of the server's copy of each draft, by its Message-ID.
+    draft_copies: HashMap<String, String>,
     /// The server's Messages by `remote_id`. `Fake::page` and `Fake::seed` fill it; `apply`
     /// changes it.
     pub server: BTreeMap<String, Remote>,
@@ -711,10 +713,19 @@ impl MailSource for Fake {
             if let Some(hold) = hold {
                 hold.notified().await;
             }
-            self.script()
+            let mut script = self.script();
+            script
                 .mirrored
                 .push((draft.revision(), raw.map(ToOwned::to_owned)));
-            Ok(Some(format!("remote-{}", draft.revision())))
+            if let Some(old) = script.draft_copies.remove(draft.message_id()) {
+                script.bodies.remove(&old);
+            }
+            let location = format!("remote-{}", draft.revision());
+            if let Some(raw) = raw {
+                script.bodies.insert(location.clone(), raw.to_vec());
+                (script.draft_copies).insert(draft.message_id().to_owned(), location.clone());
+            }
+            Ok(Some(location))
         })
     }
     fn append<'a>(

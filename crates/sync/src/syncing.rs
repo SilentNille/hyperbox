@@ -65,6 +65,7 @@ impl Worker {
     /// a full sync sweeps: the sweep never runs between a hold and its decision.
     pub(crate) async fn sync(&self) -> Result<()> {
         let account = self.account;
+        let started = self.clock.now_ms();
         let setup = self.signals.page_gate.lock().await;
         let rechecks = self.db.call(move |s| s.queue.rechecks(account)).await?;
         if !rechecks.is_empty() {
@@ -209,6 +210,7 @@ impl Worker {
                 if full {
                     self.sweep().await?;
                 }
+                self.settle_copies(started).await?;
                 return deferred.map_or(Ok(()), Err);
             }
             drop(guard);

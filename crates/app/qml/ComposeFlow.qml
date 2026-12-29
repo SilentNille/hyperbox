@@ -153,6 +153,11 @@ Item {
     // The saved drafts' summaries: { id, account, updated, kind, message, thread, snippet, to }.
     readonly property var drafts: JSON.parse(Composer.draftsJson)
     function savedDraft(id) { return id ? drafts.find(d => String(d.id) === String(id)) ?? null : null }
+    // The server's copy of this draft went without Hyperbox: another app sent or deleted it. The
+    // words stay, say so (`lostText`), and ask before they leave. A state with a new draft id keeps
+    // it in `lost`.
+    readonly property string lostText: qsTr("The server's copy of this draft is gone. Another app may have sent or deleted it.")
+    function lost(state) { return !!state && (state.lost === true || savedDraft(state.draftId)?.lost === true) }
     // Only a draft that was in the store can have been deleted by an agent. A new
     // composition has an id too, even before its first save.
     property var previousDrafts: []
@@ -172,7 +177,7 @@ Item {
             // An autosave can have finished since the person opened this draft.
             // Keep those edits in a separate draft. Undo can restore the old id.
             if (writer.dirty || writer.failed || revision(state) > (state.revision ?? 0)) {
-                setState(host, Object.assign({}, state, {draftId: Composer.newDraftId(), revision: 0}))
+                setState(host, Object.assign({}, state, {draftId: Composer.newDraftId(), revision: 0, lost: true}))
                 writer.edit()
                 writer.flush()
             } else if (host === sheet) {
@@ -1572,6 +1577,7 @@ Item {
             files: (state.attachments ?? []).length + (state.inlineFiles ?? []).filter(f => !f.original).length,
             inBcc: !!state.inBcc, internal: internalDomains
         })))
+        if (lost(state)) problems.unshift(lostText)
         if (!problems.length) return false
         const sendCheck = popupsOf(hostWhere(s => s.key === state.key)).sendCheck
         sendCheck.composition = state
