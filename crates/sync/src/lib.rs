@@ -34,6 +34,7 @@ pub mod calendar;
 mod clock;
 mod db;
 mod delta;
+mod draft_lost;
 mod draft_mirror;
 mod drafts;
 pub use bodies::READER_BUDGET;
@@ -624,6 +625,7 @@ impl Engine {
             blocked: Default::default(),
             sync_works: std::sync::atomic::AtomicBool::new(true),
             jobs_wait_for_sync: Default::default(),
+            doubted: Default::default(),
         });
         let running = Arc::clone(&worker);
         let task = self.inner.runtime.spawn(async move {

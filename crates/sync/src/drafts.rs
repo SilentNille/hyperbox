@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS draft_retirements (
 ";
 
 /// A server copy larger than this is a large draft (attachments, inline images).
-const LARGE_DRAFT: i64 = 1024 * 1024;
+pub(crate) const LARGE_DRAFT: i64 = 1024 * 1024;
 /// A large draft goes to the server again at most this often (seconds) while it changes.
 const LARGE_DRAFT_GAP: i64 = 60;
 
@@ -270,7 +270,7 @@ fn install_original(db: &Connection, mut editor: EditorDraft, mut original: Draf
     )
 }
 
-fn stop_mirror(db: &Connection, account: i64, key: &str, revision: i64) -> Result<()> {
+pub(crate) fn stop_mirror(db: &Connection, account: i64, key: &str, revision: i64) -> Result<()> {
     if db
         .prepare_cached("SELECT 1 FROM draft_mirrors WHERE account=? AND key=?")
         .db()?
@@ -849,12 +849,16 @@ impl Engine {
             .await
     }
 
+    /// The saved drafts' summaries, newest first, with `lost: true` in one whose server copy
+    /// another app sent or deleted (`draft_lost.rs`).
     pub async fn editor_summaries(&self) -> Result<Vec<String>> {
         self.inner.db.call(|s| {
             let mut stmt = s.queue.conn.prepare_cached(
-                "SELECT summary FROM local_drafts WHERE outbox IS NULL ORDER BY updated DESC,rowid DESC"
+                "SELECT CASE WHEN EXISTS(SELECT 1 FROM draft_mirrors m WHERE m.key=d.key AND m.attempted=?)
+                    THEN json_set(summary,'$.lost',json('true')) ELSE summary END
+                 FROM local_drafts d WHERE outbox IS NULL ORDER BY updated DESC,d.rowid DESC"
             ).db()?;
-            stmt.query_map([], |r| r.get(0)).db()?.collect::<rusqlite::Result<_>>().db()
+            stmt.query_map([crate::draft_lost::LOST], |r| r.get(0)).db()?.collect::<rusqlite::Result<_>>().db()
         }).await
     }
 
