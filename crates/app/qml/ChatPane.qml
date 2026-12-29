@@ -18,6 +18,8 @@ Item {
     // Its account: { name, tone, address }.
     property var account: null
     property bool markAccount: false
+    // The names of its other accounts: a merged chat can have mail of more than one.
+    property var otherAccounts: []
     property var model: null
     // Another model drops the pool: Qt gives its rows the old rows' roles (ListPane).
     onModelChanged: {
@@ -207,7 +209,7 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         elide: Text.ElideRight
-                        text: (root.account?.name ?? "") + " ·"
+                        text: [root.account?.name ?? ""].concat(root.otherAccounts).join(", ") + " ·"
                     }
                     // The address of a person shows in full: a name can be anyone's.
                     Label {
@@ -221,7 +223,7 @@ Item {
                         // An own name does not say who is in a group: the addresses do.
                         maximumLineCount: root.group ? 2 : 100
                         elide: root.group ? Text.ElideRight : Text.ElideNone
-                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) + (root.chat.title ? ": " + root.chat.people.map(p => p.email).join(", ") : "") : root.chat?.addresses?.map(w => w.email).join(", ")
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) + (root.chat.title ? ": " + root.chat.people.map(p => p.email).join(", ") : "") : [...new Set(root.chat?.addresses?.map(w => w.email))].join(", ")
                             || (root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }

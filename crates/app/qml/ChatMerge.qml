@@ -2,14 +2,16 @@ import QtQuick
 import Hyperbox
 import Hyperbox.Ui
 
-// "Merge with…" of a chat (docs/adr/0031): the other chats of its account with one person, newest
-// first. Each shows its address before the name, which is the sender's own word.
+// "Merge with…" of a chat (docs/adr/0031): the other chats with one person, newest first: those
+// of its account, and with `accounts` those of the other ones too. Each shows its address before the name, which is the sender's own word.
 //     ChatMerge { id: picker; onChosen: (chat, other) => … }    picker.start(chat)
 CommandPalette {
     id: root
 
     // The chat to merge.
     property var chat: null
+    // The accounts ({ id, name }) whose chats show too, each with the name of its account.
+    property var accounts: []
     // The person chose the chat with the key `other`.
     signal chosen(var chat, string other)
 
@@ -32,9 +34,10 @@ CommandPalette {
     loading: reader.item?.loading ?? false
     groups: {
         const items = found.filter(c => fits(c) && c.key !== chat?.key).map(c => {
+            const inOther = accounts.find(a => a.id === c.account && a.id !== chat?.account)
             const others = c.addresses.map(w => w.email).filter(email => email !== c.people[0].email)
             return { label: whole(c.people[0].email), icon: "user", other: c.key,
-                     hint: [c.people[0].name].concat(others.map(whole)).filter(text => text !== "").join(", ") }
+                     hint: [inOther ? qsTr("in %1").arg(inOther.name) : "", c.people[0].name].concat(others.map(whole)).filter(text => text !== "").join(", ") }
         })
         return items.length ? [{ title: qsTr("People"), items }] : []
     }
@@ -46,7 +49,7 @@ CommandPalette {
         sourceComponent: ChatBook {
             readonly property string query: root.query
             onQueryChanged: look()
-            function look() { setView(root.chat.account, query, 50) }
+            function look() { setView(root.accounts.length ? -1 : root.chat.account, query, 50) }
             Component.onCompleted: look()
         }
     }

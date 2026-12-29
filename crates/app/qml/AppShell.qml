@@ -83,6 +83,8 @@ AppFrame {
     // The chosen chat (`Chat` of hyperbox_core::chats); null without one, or when it is gone.
     readonly property var chat: chatsShown ? chatList?.currentChat ?? null : null
     readonly property var chatAccount: chat ? accounts.find(a => a.id === chat.account) ?? null : null
+    // The chat has mail of the account: a merged one can have that of more than one.
+    function chatIn(account) { return chatKey.startsWith(account + "/") || (chat?.keys.some(k => k.startsWith(account + "/")) ?? false) }
     // The last chat opens again; a compact window starts at the list of chats.
     property bool chatsApplied: false
     onChatsShownChanged: {
@@ -1311,7 +1313,7 @@ AppFrame {
         pickFirst = true
         mailboxChosen = true
         // Another account than the chat's: none of its chats is chosen yet.
-        if (chatsShown) showChat(account < 0 || chatKey.startsWith(account + "/") ? chatKey : "")
+        if (chatsShown) showChat(account < 0 || chatIn(account) ? chatKey : "")
     }
     // Notifications and history can request a thread before its mailbox rows arrive.
     property real pendingThread: -1
@@ -2639,7 +2641,7 @@ AppFrame {
         }
     }
     readonly property alias mergePicker: mergePicker
-    ChatMerge { id: mergePicker; onChosen: (chat, other) => root.mergeChats(chat, other) }
+    ChatMerge { id: mergePicker; accounts: root.chatTools ? root.accounts : []; onChosen: (chat, other) => root.mergeChats(chat, other) }
     // One chat in the list's place.
     Loader {
         id: chatPaneLoader
@@ -2657,13 +2659,14 @@ AppFrame {
             compact: root.chatCompact
             writer: chat ? compose.senderOf({ account: chat.account, from: chat.from }) : null
             markAccount: !root.singleAccount
+            otherAccounts: root.accounts.filter(a => a.id !== root.chat?.account && root.chatIn(a.id)).map(a => a.name)
             model: root.chatRowsIn && root.chatsShown ? inbox : null
             currentIndex: list.currentIndex
             loading: !root.chatRowsIn || inbox.folderLoading
             error: inbox.folderError
             loadingOlder: root.listEnd.state === "loading"
             // An account in its first sync still gets older mail.
-            ended: root.listEnd.state === "end" && !root.firstSyncs.some(s => s.id === root.chat?.account)
+            ended: root.listEnd.state === "end" && !root.firstSyncs.some(s => root.chatIn(s.id))
             notice: offline
             back: root.compact ? qsTr("Chats") : ""
             cornerRoom: list.cornerRoom
@@ -2686,8 +2689,8 @@ AppFrame {
                 Analytics.count("mark_read", "button")
                 for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false, root.chatKey)
             }
-            // In a merged chat the one address that its box shows.
-            onEventRequested: root.eventRequested(chat.account,
+            // In a merged chat the one address that its box shows, and the account of it.
+            onEventRequested: root.eventRequested(chat.addresses.length ? root.chatBox.message.account : chat.account,
                 (chat.addresses.length ? root.chatBox.people : chat.to).map(p => p.email))
             onMergeRequested: mergePicker.start(chat)
             onSeparateRequested: root.separateChat(chat)

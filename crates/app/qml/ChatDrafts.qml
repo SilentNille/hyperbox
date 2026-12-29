@@ -65,7 +65,13 @@ Item {
         const next = Object.assign({}, states)
         delete next[old.chat]
         delete dirty[old.chat]
-        next[way.key] = Object.assign({}, old, { chat: way.key, recipients: [personOf(way)] })
+        const moved = Object.assign({}, old, { chat: way.key, recipients: [personOf(way)] })
+        // An address in another account: the mail is from that account, with its signature.
+        if (way.account !== old.account) {
+            Object.assign(moved, { account: way.account, from: flow.senderOf(way)?.address ?? "" })
+            if (!moved.signatureOff) moved.signature = flow.signatureFor(moved)
+        }
+        next[way.key] = moved
         states = next
         edited(way.key)
     }
@@ -89,8 +95,9 @@ Item {
     // The composition that the first letter in `chat` starts. What the box shows before it, too.
     function fresh(chat) {
         const way = wayOf(chat)
-        return { kind: "new", message: -1, thread: -1, chat: (way ?? chat).key, account: chat.account,
-                 from: flow.senderOf({ account: chat.account, from: (way ?? chat).from })?.address ?? "",
+        const { key, account, from } = way ?? chat
+        return { kind: "new", message: -1, thread: -1, chat: key, account,
+                 from: flow.senderOf({ account, from })?.address ?? "",
                  recipients: (way ? [way] : chat.to).map(personOf),
                  subject: "", text: "" }
     }

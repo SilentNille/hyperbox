@@ -226,12 +226,12 @@ impl Arrangement {
         self.sections.iter().find(|s| s.id == id)
     }
 
-    /// The choices for a chat with these keys: a merged chat has those of each chat in it, and the
+    /// The choices for a chat with these keys, each with the key of its account: a merged chat has those of each chat in it, and the
     /// first one that has a name or a section gives it.
-    pub fn of(&self, account: &str, keys: &[&str]) -> Choice {
+    pub fn of(&self, keys: &[(&str, &str)]) -> Choice {
         let mut found = Choice::default();
-        let chats = self.chats.get(account);
-        for choice in keys.iter().filter_map(|k| chats?.get(*k)) {
+        let known = |(account, key): &(&str, &str)| self.chats.get(*account)?.get(*key);
+        for choice in keys.iter().filter_map(known) {
             found.stays |= choice.stays;
             found.pinned |= choice.pinned;
             if found.name.is_empty() {
@@ -242,7 +242,7 @@ impl Arrangement {
             }
         }
         if found.section == 0 && !found.stays {
-            found.section = keys.iter().find_map(|k| self.ruled(k)).unwrap_or(0);
+            found.section = keys.iter().find_map(|(_, k)| self.ruled(k)).unwrap_or(0);
         }
         found
     }
@@ -253,9 +253,9 @@ impl Arrangement {
         Some(rule.section)
     }
 
-    /// Makes one change. `chat` is the account and the keys of the chat that it is about; a change
-    /// of a chat without one does nothing.
-    pub fn change(&mut self, chat: Option<(&str, &[&str])>, change: Change) {
+    /// Makes one change. `chat` has the keys of the chat that it is about, as for [`Self::of`];
+    /// a change of a chat without one does nothing.
+    pub fn change(&mut self, chat: &[(&str, &str)], change: Change) {
         match change {
             Change::Pin(on) => self.set(chat, |c| c.pinned, |c, first| c.pinned = on && first),
             Change::Name(name) => {
@@ -316,7 +316,7 @@ impl Arrangement {
 
     /// A pinned chat shows on top, not in its section: a move also takes the pin off, so that the
     /// person sees where the chat went.
-    fn place(&mut self, chat: Option<(&str, &[&str])>, id: u32, stays: bool) {
+    fn place(&mut self, chat: &[(&str, &str)], id: u32, stays: bool) {
         self.set(chat, |c| c.pinned, |c, _| c.pinned = false);
         self.set(
             chat,
@@ -332,16 +332,14 @@ impl Arrangement {
     /// already, so Separate gives it back to that chat.
     fn set(
         &mut self,
-        chat: Option<(&str, &[&str])>,
+        chat: &[(&str, &str)],
         has: impl Fn(&Choice) -> bool,
         put: impl Fn(&mut Choice, bool),
     ) {
-        let Some((account, keys)) = chat else {
-            return;
-        };
-        let chats = self.chats.entry(account.to_owned()).or_default();
-        let known = keys.iter().position(|k| chats.get(*k).is_some_and(&has));
-        for (i, key) in keys.iter().enumerate() {
+        let choice = |(account, key): &(&str, &str)| self.chats.get(*account)?.get(*key);
+        let known = chat.iter().position(|k| choice(k).is_some_and(&has));
+        for (i, (account, key)) in chat.iter().enumerate() {
+            let chats = self.chats.entry((*account).to_owned()).or_default();
             let choice = chats.entry((*key).to_owned()).or_default();
             put(choice, i == known.unwrap_or(0));
         }
@@ -374,8 +372,12 @@ mod tests {
     const HOME: &str = "p/lina@home.example";
 
     fn change(a: &mut Arrangement, keys: &[&str], change: &str) {
-        a.change(Some((ME, keys)), serde_json::from_str(change).unwrap());
+        let keys: Vec<_> = keys.iter().map(|k| (ME, *k)).collect();
+        a.change(&keys, serde_json::from_str(change).unwrap());
         assert_eq!(Arrangement::parse(&a.to_text()), *a, "it reads back");
+    }
+    fn of(a: &Arrangement, account: &str, keys: &[&str]) -> Choice {
+        a.of(&keys.iter().map(|k| (account, *k)).collect::<Vec<_>>())
     }
     fn names(a: &Arrangement) -> Vec<&str> {
         a.sections().iter().map(|s| s.name.as_str()).collect()
@@ -387,18 +389,18 @@ mod tests {
         change(&mut a, &[LINA], r#"{"add":"Friends"}"#);
         change(&mut a, &[LINA], r#"{"name":"  Lina\nfrom work "}"#);
         change(&mut a, &[LINA], r#"{"pin":true}"#);
-        let lina = a.of(ME, &[LINA]);
+        let lina = of(&a, ME, &[LINA]);
         assert_eq!(
             (lina.pinned, lina.name.as_str(), lina.section),
             (true, "Lina from work", 1)
         );
-        assert_eq!(a.of(ME, &[HOME]), Choice::default());
-        assert_eq!(a.of("[2,\"me@example.com\"]", &[LINA]), Choice::default());
+        assert_eq!(of(&a, ME, &[HOME]), Choice::default());
+        assert_eq!(of(&a, "[2,\"me@example.com\"]", &[LINA]), Choice::default());
         change(&mut a, &[LINA], r#"{"place":1}"#);
-        assert!(!a.of(ME, &[LINA]).pinned, "a move is seen");
+        assert!(!of(&a, ME, &[LINA]).pinned, "a move is seen");
         change(&mut a, &[LINA], r#"{"place":0}"#);
         change(&mut a, &[LINA], r#"{"name":""}"#);
-        assert_eq!(a.of(ME, &[LINA]), Choice::default());
+        assert_eq!(of(&a, ME, &[LINA]), Choice::default());
         assert!(a.chats.is_empty(), "nothing stays of it");
     }
 
@@ -417,7 +419,7 @@ mod tests {
             &[LINA],
             &json!({ "name": "é".repeat(500) }).to_string(),
         );
-        assert_eq!(a.of(ME, &[LINA]).name.chars().count(), LONGEST);
+        assert_eq!(of(&a, ME, &[LINA]).name.chars().count(), LONGEST);
     }
 
     #[test]
@@ -441,14 +443,27 @@ mod tests {
         change(&mut a, &[HOME], r#"{"pin":true}"#);
         change(&mut a, &[], r#"{"remove":2}"#);
         assert_eq!(names(&a), ["Club", "Office"]);
-        assert_eq!(a.of(ME, &[LINA]), Choice::default(), "its chat goes back");
-        assert!(a.of(ME, &[HOME]).pinned, "another chat keeps its choice");
+        assert_eq!(of(&a, ME, &[LINA]), Choice::default(), "its chat goes back");
+        assert!(of(&a, ME, &[HOME]).pinned, "another chat keeps its choice");
+    }
+
+    #[test]
+    fn a_chat_of_two_accounts_has_one_choice() {
+        let mut a = Arrangement::default();
+        let both = [(ME, LINA), ("two", LINA)];
+        a.change(&both[1..], Change::Pin(true));
+        assert!(a.of(&both).pinned);
+        a.change(&both, Change::Add("Family".into()));
+        assert!(!a.of(&both).pinned && a.of(&both).section == 1);
+        assert_eq!(a.of(&both[1..]).section, 0, "one of them keeps it");
+        a.change(&both, Change::Place(0));
+        assert_eq!(a.of(&both), Choice::default());
     }
 
     #[test]
     fn a_rule_takes_everyone_from_a_domain_but_no_chat_with_a_choice_by_hand() {
         let mut a = Arrangement::default();
-        let at = |a: &Arrangement, key: &str| a.of(ME, &[key]).section;
+        let at = |a: &Arrangement, key: &str| of(a, ME, &[key]).section;
         let (group, mixed) = (
             "p/lina@example.com,omar@example.com",
             "p/lina@example.com,omar@example.org",
@@ -457,16 +472,16 @@ mod tests {
         change(&mut a, &[LINA], r#"{"pin":true}"#);
         change(&mut a, &[LINA], r#"{"rule":["Example.com","Work"]}"#);
         assert_eq!(names(&a), ["Family", "Work"]);
-        assert!(!a.of(ME, &[LINA]).pinned, "she shows where she went");
+        assert!(!of(&a, ME, &[LINA]).pinned, "she shows where she went");
         for key in [LINA, "a/news@example.com"] {
             assert_eq!(at(&a, key), 2, "{key}");
         }
-        assert_eq!(a.of("[2,\"other\"]", &[LINA]).section, 2, "each account");
+        assert_eq!(of(&a, "[2,\"other\"]", &[LINA]).section, 2, "each account");
         for key in [mixed, "p/x@mail.example.com", "p/x@notexample.com", "p/"] {
             assert_eq!(at(&a, key), 0, "{key}");
         }
         assert_eq!(at(&a, group), 1, "by hand");
-        assert_eq!(a.of(ME, &[HOME, LINA]).section, 2, "a merged chat");
+        assert_eq!(of(&a, ME, &[HOME, LINA]).section, 2, "a merged chat");
         // Back to People by hand, and by hand to a section.
         change(&mut a, &[LINA], r#"{"place":0}"#);
         assert_eq!(at(&a, LINA), 0);
@@ -478,7 +493,7 @@ mod tests {
         change(&mut a, &[LINA], r#"{"place":0}"#);
         change(&mut a, &[], r#"{"rule":["example.com",0]}"#);
         assert_eq!(at(&a, "a/news@example.com"), 0);
-        assert!(a.of(ME, &[LINA]) == Choice::default() && a.rules.is_empty());
+        assert!(of(&a, ME, &[LINA]) == Choice::default() && a.rules.is_empty());
         change(&mut a, &[], r#"{"rule":["example.com",1]}"#);
         assert_eq!(at(&a, LINA), 1, "nothing of the old rule stays");
         change(&mut a, &[], r#"{"remove":1}"#);
@@ -508,15 +523,15 @@ mod tests {
         change(&mut a, &[HOME], r#"{"pin":true}"#);
         change(&mut a, &[HOME], r#"{"name":"Lina"}"#);
         let both = [LINA, HOME];
-        assert!(a.of(ME, &both).pinned && a.of(ME, &both).name == "Lina");
+        assert!(of(&a, ME, &both).pinned && of(&a, ME, &both).name == "Lina");
         change(&mut a, &both, r#"{"name":"Lina H"}"#);
-        assert_eq!(a.of(ME, &[HOME]).name, "Lina H");
-        assert_eq!(a.of(ME, &[LINA]).name, "", "one name, for one address");
+        assert_eq!(of(&a, ME, &[HOME]).name, "Lina H");
+        assert_eq!(of(&a, ME, &[LINA]).name, "", "one name, for one address");
         change(&mut a, &[LINA], r#"{"pin":true}"#);
         change(&mut a, &both, r#"{"pin":false}"#);
-        assert!(!a.of(ME, &[LINA]).pinned && !a.of(ME, &[HOME]).pinned);
+        assert!(!of(&a, ME, &[LINA]).pinned && !of(&a, ME, &[HOME]).pinned);
         change(&mut a, &both, r#"{"add":"Friends"}"#);
-        assert_eq!(a.of(ME, &both).section, 1);
+        assert_eq!(of(&a, ME, &both).section, 1);
         change(&mut a, &both, r#"{"name":""}"#);
         change(&mut a, &both, r#"{"place":0}"#);
         assert!(a.chats.is_empty());
@@ -537,9 +552,9 @@ mod tests {
         assert!(none.chats == here.chats, "an account that is not here");
         here.join(&other, |key| (key == ME).then(|| ME.to_owned()));
         assert_eq!(names(&here), ["Club", "Work", "Friends"]);
-        assert_eq!(here.of(ME, &[LINA]).name, "Sister");
-        assert_eq!(here.of(ME, &[HOME]).section, 2, "the Work that is here");
-        assert_eq!(here.of(ME, &["p/omar@example.org"]).section, 3);
+        assert_eq!(of(&here, ME, &[LINA]).name, "Sister");
+        assert_eq!(of(&here, ME, &[HOME]).section, 2, "the Work that is here");
+        assert_eq!(of(&here, ME, &["p/omar@example.org"]).section, 3);
     }
 
     #[test]
@@ -559,9 +574,9 @@ mod tests {
         let twice = r#"{"sections":[{"id":1,"name":"a"},{"id":1,"name":"b"}]}"#;
         assert_eq!(names(&Arrangement::parse(twice)), ["a"]);
         let mut a = Arrangement::parse(twice);
-        a.change(None, Change::Pin(true));
-        a.change(None, Change::Remove(9));
-        a.change(None, Change::Move(9, 1));
+        a.change(&[], Change::Pin(true));
+        a.change(&[], Change::Remove(9));
+        a.change(&[], Change::Move(9, 1));
         assert_eq!(a, Arrangement::parse(twice));
     }
 }

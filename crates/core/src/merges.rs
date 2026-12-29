@@ -3,7 +3,9 @@
 //! nothing here guesses one. Mail and the store know nothing of it.
 //!
 //! The same text has what else the person says about who a chat is with: `"senders": {"<account>":
-//! {"news@example.com": "person"}}` for senders that Hyperbox took for the wrong kind.
+//! {"news@example.com": "person"}}` for senders that Hyperbox took for the wrong kind, and
+//! `"across": [[["<account>", "lina@example.com"], ["<other account>", "lina@example.com"]]]` for one
+//! person who writes to more than one account.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,10 +31,13 @@ pub enum Kind {
 pub struct Merges {
     sets: BTreeMap<String, Vec<Set>>,
     senders: BTreeMap<String, BTreeMap<String, Kind>>,
+    /// One person in more than one account: the key of each account, and the address there.
+    across: Vec<BTreeSet<(String, String)>>,
 }
 
-/// The name of `Merges::senders` in the settings: no account has a key like it.
+/// The names of `Merges::senders` and `Merges::across` in the settings: no account has a key like it.
 const SENDERS: &str = "senders";
+const ACROSS: &str = "across";
 
 impl Merges {
     /// What the settings hold. A part that is no merge is left out.
@@ -56,6 +61,14 @@ impl Merges {
             }
         }
         let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let across = accounts.remove(ACROSS).unwrap_or_default();
+        let across = unite(list(&across).iter().map(|set| {
+            let member = |m: &Value| {
+                let (account, email) = <(String, String)>::deserialize(m).ok()?;
+                Some((account, address(&email)?))
+            };
+            list(set).iter().filter_map(member).collect()
+        }));
         let set = |v: &Value| -> Set {
             (list(v).iter().filter_map(Value::as_str))
                 .filter_map(address)
@@ -68,6 +81,7 @@ impl Merges {
         Self {
             sets: accounts.filter(|(_, sets)| !sets.is_empty()).collect(),
             senders,
+            across,
         }
     }
 
@@ -75,6 +89,9 @@ impl Merges {
         let mut all = json!(self.sets);
         if !self.senders.is_empty() {
             all[SENDERS] = json!(self.senders);
+        }
+        if !self.across.is_empty() {
+            all[ACROSS] = json!(self.across);
         }
         all.to_string()
     }
@@ -96,6 +113,15 @@ impl Merges {
                     machines.insert(machine(*id, email));
                 }
             }
+        }
+        for set in &self.across {
+            // An account that is not here has no chat.
+            let here = |name: &str| accounts.iter().find(|(_, a)| a == name).map(|(id, _)| *id);
+            let keys = set.iter();
+            groups.push(
+                keys.filter_map(|(account, email)| Some(person(here(account)?, email)))
+                    .collect(),
+            );
         }
         let order = |group: Set| {
             let mut keys: Vec<String> = group.into_iter().collect();
@@ -131,6 +157,13 @@ impl Merges {
         }
     }
 
+    /// Puts the chats of one person in two accounts together. Each is an account and an address.
+    pub fn join_across(&mut self, one: (&str, &str), other: (&str, &str)) {
+        let member = |(account, email): (&str, &str)| Some((account.to_owned(), address(email)?));
+        let both: BTreeSet<_> = [one, other].into_iter().filter_map(member).collect();
+        self.across = unite(self.across.drain(..).chain([both]));
+    }
+
     /// Adds what another computer has. `here` gives an account of it the key of that account on
     /// this one.
     pub fn add(&mut self, other: &Self, here: impl Fn(&str) -> Option<String>) {
@@ -140,6 +173,12 @@ impl Merges {
                 *old = unite(old.drain(..).chain(sets.iter().cloned()));
             }
         }
+        let across = other.across.iter().map(|set| {
+            let member =
+                |(account, email): &(String, String)| Some((here(account)?, email.clone()));
+            set.iter().filter_map(member).collect()
+        });
+        self.across = unite(self.across.drain(..).chain(across));
         for (account, marks) in &other.senders {
             if let Some(account) = here(account) {
                 let known = self.senders.entry(account).or_default();
@@ -153,6 +192,7 @@ impl Merges {
     /// Takes the merge that holds the address apart: each of its addresses is alone again.
     pub fn separate(&mut self, account: &str, email: &str) {
         let email = plain(email);
+        (self.across).retain(|set| !set.iter().any(|(a, e)| a == account && *e == email));
         if let Some(sets) = self.sets.get_mut(account) {
             sets.retain(|set| !set.contains(email.as_ref()));
             if sets.is_empty() {
@@ -174,10 +214,10 @@ pub(crate) fn is_person(key: &str) -> bool {
 }
 
 /// Sets that share an address are one set. An address alone is no merge.
-fn unite(sets: impl IntoIterator<Item = Set>) -> Vec<Set> {
-    let mut found: Vec<Set> = Vec::new();
+fn unite<T: Ord>(sets: impl IntoIterator<Item = BTreeSet<T>>) -> Vec<BTreeSet<T>> {
+    let mut found: Vec<BTreeSet<T>> = Vec::new();
     for mut set in sets {
-        let (touching, rest): (Vec<Set>, Vec<Set>) =
+        let (touching, rest): (Vec<_>, Vec<_>) =
             (found.into_iter()).partition(|s| !s.is_disjoint(&set));
         set.extend(touching.into_iter().flatten());
         found = rest;
@@ -247,6 +287,33 @@ mod tests {
         assert_eq!(m.senders["one"]["news@example.com"], Kind::Automated);
         assert_eq!(m.senders["one"]["shop@example.com"], Kind::Person);
         let broken = r#"{"senders":{"one":{"a@x":"robot","":"person","b@x":7},"two":4}}"#;
+        assert_eq!(Merges::parse(broken), Merges::default());
+    }
+
+    #[test]
+    fn a_person_in_two_accounts_is_one_group_while_both_are_here() {
+        let one = (AccountId(1), "one".to_owned());
+        let two = (AccountId(2), "two".to_owned());
+        let mut m = Merges::default();
+        m.join_across(("one", "Lina@example.com"), ("two", "lina@example.com"));
+        m.join("two", "lina@example.com", "lina@home.example");
+        assert_eq!(Merges::parse(&m.to_text()), m);
+        let all = [
+            "1/p/lina@example.com",
+            "2/p/lina@example.com",
+            "2/p/lina@home.example",
+        ];
+        assert_eq!(m.groups(&[one.clone(), two.clone()]), [all]);
+        assert_eq!(m.groups(std::slice::from_ref(&two)), [&all[1..]]);
+        assert!(m.groups(std::slice::from_ref(&one)).is_empty());
+        let mut other = Merges::default();
+        other.add(&m, |a| (a == "one").then(|| "uno".to_owned()));
+        assert_eq!(other.to_text(), "{}", "half a merge is none");
+        other.add(&m, |a| Some(format!("my {a}")));
+        assert_eq!(other.across.len(), 1);
+        m.separate("two", "lina@example.com");
+        assert_eq!(m, Merges::default());
+        let broken = r#"{"across":[[["one","a@x"]],[["one","a@x"],["two",""],7],4]}"#;
         assert_eq!(Merges::parse(broken), Merges::default());
     }
 

@@ -64,8 +64,7 @@ pub mod qobject {
         #[qinvokable]
         fn resolve(self: &ChatBook, key: &QString) -> QString;
 
-        /// The settings' text with two chats of one person each and one Account merged; as it is
-        /// for any other two.
+        /// The settings' text with two chats of one person each merged; as it is for any other two.
         #[qinvokable]
         fn merged(self: &ChatBook, one: &QString, other: &QString) -> QString;
 
@@ -203,13 +202,25 @@ fn saved_key(account: AccountId) -> Option<String> {
 }
 
 /// What the person chose for a chat, by the keys of the chats in it.
-fn choice(arrangement: &Arrangement, account: &str, keys: &[&str]) -> Choice {
-    arrangement.of(account, &keys.iter().map(|k| short(k)).collect::<Vec<_>>())
+fn choice(
+    arrangement: &Arrangement,
+    accounts: &HashMap<AccountId, String>,
+    keys: &[&str],
+) -> Choice {
+    arrangement.of(&saved(accounts, keys))
 }
 
-/// The key of a chat as the settings have it: without the account's id, which is in their own key.
-fn short(key: &str) -> &str {
-    key.split_once('/').map_or(key, |(_, rest)| rest)
+/// The keys of chats as the settings have them: the key of the account, and the rest. One of an
+/// account that is not here is left out.
+fn saved<'a>(
+    accounts: &'a HashMap<AccountId, String>,
+    keys: &[&'a str],
+) -> Vec<(&'a str, &'a str)> {
+    let saved = |key: &&'a str| {
+        let account = accounts.get(&account_of(key)?)?;
+        Some((account.as_str(), key.split_once('/')?.1))
+    };
+    keys.iter().filter_map(saved).collect()
 }
 
 /// The Threads of the chat `key`, newest first.
@@ -519,8 +530,7 @@ impl<'a> Shown<'a> {
         } else {
             chat.keys.iter().map(String::as_str).collect()
         };
-        let chosen = accounts.get(&chat.account);
-        let chosen = chosen.map_or_else(Choice::default, |a| choice(arrangement, a, &keys));
+        let chosen = choice(arrangement, accounts, &keys);
         Self {
             chat,
             closed: closed(chat),
@@ -529,6 +539,11 @@ impl<'a> Shown<'a> {
             place: chosen.section,
         }
     }
+}
+
+/// The chat has mail of the account: a merged one can have that of more than one.
+fn is_in(chat: &Chat, account: AccountId) -> bool {
+    chat.account == account || chat.keys.iter().any(|k| account_of(k) == Some(account))
 }
 
 /// `json` for the chats of `account` (all without one).
@@ -541,7 +556,7 @@ fn list(
 ) -> String {
     let filter = filter.trim().to_lowercase();
     let chats: Vec<Shown> = (chats.iter())
-        .filter(|c| account.is_none_or(|a| a == c.account))
+        .filter(|c| account.is_none_or(|a| is_in(c, a)))
         .map(|c| Shown::new(c, arranged))
         .filter(|c| matches(c, &filter))
         .collect();
@@ -738,21 +753,26 @@ impl qobject::ChatBook {
         let mut merges = merges().clone();
         let (one, other) = (one.to_string(), other.to_string());
         if let (Some((account, a)), Some((same, b))) = (one_person(&one), one_person(&other))
-            && account == same
-            && let Some(saved) = saved_key(account)
+            && let Some((here, there)) = saved_key(account).zip(saved_key(same))
         {
-            merges.join(&saved, a, b);
+            if account == same {
+                merges.join(&here, a, b);
+            } else {
+                merges.join_across((&here, a), (&there, b));
+            }
         }
         QString::from(merges.to_text().as_str())
     }
 
     fn separated(&self, key: &QString) -> QString {
         let mut merges = merges().clone();
-        let key = key.to_string();
-        if let Some((account, email)) = one_person(&key)
-            && let Some(saved) = saved_key(account)
-        {
-            merges.separate(&saved, email);
+        // Each address of the chat is alone again, in each account.
+        for key in book().keys_of(&key.to_string()) {
+            if let Some((account, email)) = one_person(key)
+                && let Some(saved) = saved_key(account)
+            {
+                merges.separate(&saved, email);
+            }
         }
         QString::from(merges.to_text().as_str())
     }
@@ -787,24 +807,19 @@ impl qobject::ChatBook {
         let mut arrangement = self.view.borrow().arrangement.clone();
         let key = key.to_string();
         let book = book();
-        let keys: Vec<&str> = book.keys_of(&key).into_iter().map(short).collect();
-        let account = account_of(&key).and_then(saved_key);
+        let accounts = saved_keys();
         match serde_json::from_str(&change.to_string()) {
-            Ok(change) => arrangement.change(account.as_deref().map(|a| (a, &keys[..])), change),
+            Ok(change) => arrangement.change(&saved(&accounts, &book.keys_of(&key)), change),
             Err(e) => log::warn!("a change of the chats was not read: {e}"),
         }
         QString::from(arrangement.to_text().as_str())
     }
 
     fn placed(&self, key: &QString) -> bool {
-        let key = key.to_string();
-        let Some(account) = account_of(&key).and_then(saved_key) else {
-            return false;
-        };
         let found = choice(
             &self.view.borrow().arrangement,
-            &account,
-            &book().keys_of(&key),
+            &saved_keys(),
+            &book().keys_of(&key.to_string()),
         );
         found.pinned || found.section > 0
     }
@@ -893,7 +908,7 @@ mod tests {
         let mut arrangement = Arrangement::default();
         let mut change = |key: &str, change: &str| {
             let change = serde_json::from_str(change).unwrap();
-            arrangement.change(Some(("one", &[key])), change);
+            arrangement.change(&[("one", key)], change);
         };
         change("lina@home.example", r#"{"name":"Sister"}"#);
         change("lina@home.example", r#"{"pin":true}"#);

@@ -205,6 +205,8 @@ pub enum Section {
 pub struct Chat {
     /// Stable for the same Account, section and people.
     pub key: String,
+    /// The Account that a new mail to the chat is from. A merged chat can have mail of more than
+    /// one (`keys`).
     pub account: AccountId,
     pub section: Section,
     /// Everyone but the Account itself, by address. Empty for mail to oneself.
@@ -236,6 +238,8 @@ pub struct Chat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Way {
     pub key: String,
+    /// A new mail to this address is from this Account.
+    pub account: AccountId,
     #[serde(flatten)]
     pub person: Person,
     /// As [`Chat::from`].
@@ -612,6 +616,7 @@ impl Book {
                 let at = at.unwrap_or_else(|| {
                     chat.addresses.push(Way {
                         key: own,
+                        account: t.account,
                         person: person(t.account, email, a),
                         from: String::new(),
                     });
@@ -626,6 +631,7 @@ impl Book {
         for chat in chats.values_mut() {
             if let Some(first) = chat.addresses.first() {
                 chat.to = vec![first.person.clone()];
+                (chat.account, chat.from) = (first.account, first.from.clone());
             }
         }
         let mut chats: Vec<Chat> = chats.into_values().collect();
@@ -1020,6 +1026,56 @@ mod tests {
         // Only the other one is: the thread names no address of this account.
         let b = book(vec![thread(1, lina(), &[a("", "me@work.example")])]);
         assert_eq!(b.chats()[0].from, "");
+    }
+
+    #[test]
+    fn a_person_in_two_accounts_gets_mail_from_the_account_of_the_address() {
+        let work = |id, from: Address, to: Address| ChatThread {
+            account: WORK,
+            ..thread(id, from, &[to])
+        };
+        let at_work = || a("", "me@work.example");
+        let mail = vec![
+            thread(1, lina(), &[me()]),
+            work(2, lina(), at_work()),
+            thread(3, me(), &[omar()]),
+        ];
+        let mut b = book(mail);
+        let (one, two) = ("1/p/lina@example.com", "2/p/lina@example.com");
+        let before = b.chats();
+        b.set_merges([group(&[one, two])]);
+        assert_eq!(keys(&b), ["1/p/omar@example.org", one]);
+        assert_eq!(b.threads(two), [ThreadId(2), ThreadId(1)]);
+        let from = |c: &Chat| (c.account, c.from.clone(), c.to.len());
+        let chat = b.chats().remove(1);
+        assert_eq!(from(&chat), (WORK, "me@work.example".to_owned(), 1));
+        let ways: Vec<_> = (chat.addresses.iter())
+            .map(|w| {
+                (
+                    w.key.as_str(),
+                    w.account,
+                    w.person.email.as_str(),
+                    w.from.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ways,
+            [
+                (two, WORK, "lina@example.com", "me@work.example"),
+                (one, ME, "lina@example.com", "ME@example.com"),
+            ]
+        );
+        // The newest mail names no address of its account: no address of the other one is used.
+        let newer = vec![
+            thread(4, lina(), &[me()]),
+            work(5, lina(), a("", "list@example.org")),
+        ];
+        b.update(&[ThreadId(4), ThreadId(5)], newer);
+        assert_eq!(from(&b.chats()[0]), (WORK, "me@work.example".to_owned(), 1));
+        b.set_merges(Vec::new());
+        b.update(&[ThreadId(4), ThreadId(5)], Vec::new());
+        assert_eq!(b.chats(), before);
     }
 
     fn group(keys: &[&str]) -> Vec<String> {
