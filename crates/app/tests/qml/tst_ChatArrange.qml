@@ -32,7 +32,6 @@ Item {
     property string group
     property string other
     property string machine
-    property var omarThreads: []
 
     function check(ok, what) { if (!ok) console.error("FAIL: " + what) }
     function key(k, modifiers = Qt.NoModifier) { input.keyClick(k, modifiers, -1) }
@@ -219,15 +218,14 @@ Item {
                 test.check(test.chats.chatWith(test.lina).title === "Sister" && test.chats.chatWith(test.other).title === "", "one name, for one of them")
                 // Mail that goes takes its chat along, and mail that comes back has the choices.
                 test.chats.arrangementRequested(test.chats.book.arranged(test.other, JSON.stringify({ pin: true })))
-                test.shell.openChat(test.other)
             } },
-            { what: "a chat to lose", until: () => test.placeOf(test.other) === "Pinned" && test.shell.chatKey === test.other && test.shell.chatRowsIn && test.shell.threads.threadCount > 0, then: () => {
+            { what: "pinned again", until: () => test.placeOf(test.other) === "Pinned", then: () => test.shell.openChat(test.other) },
+            { what: "a chat to lose", until: () => test.shell.chatKey === test.other && test.shell.chatRowsIn && test.shell.threads.threadCount > 0, then: () => {
                 const all = Array.from({ length: test.shell.threads.threadCount }, (_, i) => test.shell.threads.threadId(i))
                 test.shell.removeTogether(all.map(id => ({ id })), "delete")
             } },
-            { what: "its mail is gone", until: () => !test.chats.book.has(test.other) && test.placeOf(test.other) === "", then: () => {
+            { what: "its mail is gone, and the choice stays", until: () => !test.chats.book.has(test.other) && test.placeOf(test.other) === "" && test.saved().includes(test.other.slice(2)), then: () => {
                 test.check(!test.heads().includes("Pinned"), "no empty Pinned, got " + test.heads())
-                test.check(test.saved().includes(test.other.slice(2)), "the choice stays")
                 test.shell.toast.actionClicked()
             } },
             { what: "it is back", until: () => test.placeOf(test.other) === "Pinned", then: () => {

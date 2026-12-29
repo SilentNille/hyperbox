@@ -112,6 +112,43 @@ impl Arrangement {
         json!({ "sections": self.sections, "chats": self.chats }).to_string()
     }
 
+    /// Adds what another computer has. `here` gives an account of it the key of that account on this
+    /// one. A chat with a choice here keeps it, and a section with a name that is here is that one.
+    pub fn join(&mut self, other: &Self, here: impl Fn(&str) -> Option<String>) {
+        let mut ids = BTreeMap::new();
+        for own in &other.sections {
+            ids.insert(own.id, self.section_named(&own.name, own.closed));
+        }
+        for (account, chats) in &other.chats {
+            let Some(account) = here(account) else {
+                continue;
+            };
+            let known = self.chats.entry(account).or_default();
+            for (key, choice) in chats {
+                known.entry(key.clone()).or_insert_with(|| Choice {
+                    section: ids.get(&choice.section).copied().unwrap_or(0),
+                    ..choice.clone()
+                });
+            }
+        }
+        self.tidy();
+    }
+
+    /// The id of the section with this name, which is made when there is none.
+    fn section_named(&mut self, name: &str, closed: bool) -> u32 {
+        let look = names::look(name);
+        if let Some(own) = self.sections.iter().find(|s| names::look(&s.name) == look) {
+            return own.id;
+        }
+        let id = (self.sections.iter().map(|s| s.id).max()).map_or(1, |id| id.saturating_add(1));
+        self.sections.push(Own {
+            id,
+            name: name.to_owned(),
+            closed,
+        });
+        id
+    }
+
     /// The person's sections, in their order.
     pub fn sections(&self) -> &[Own] {
         &self.sections
@@ -159,19 +196,7 @@ impl Arrangement {
                 if name.is_empty() {
                     return;
                 }
-                let look = names::look(&name);
-                let known = self.sections.iter().find(|s| names::look(&s.name) == look);
-                let id = known.map_or_else(
-                    || self.sections.iter().map(|s| s.id).max().unwrap_or(0) + 1,
-                    |s| s.id,
-                );
-                if self.section(id).is_none() {
-                    self.sections.push(Own {
-                        id,
-                        name,
-                        closed: false,
-                    });
-                }
+                let id = self.section_named(&name, false);
                 self.place(chat, id);
             }
             Change::Rename(id, name) => {
@@ -343,6 +368,26 @@ mod tests {
         change(&mut a, &both, r#"{"name":""}"#);
         change(&mut a, &both, r#"{"place":0}"#);
         assert!(a.chats.is_empty());
+    }
+
+    #[test]
+    fn what_another_computer_has_joins_and_the_choices_here_stay() {
+        let mut here = Arrangement::default();
+        change(&mut here, &[LINA], r#"{"name":"Sister"}"#);
+        change(&mut here, &[], r#"{"add":"Club"}"#);
+        change(&mut here, &[], r#"{"add":"Work"}"#);
+        let mut other = Arrangement::default();
+        change(&mut other, &[HOME], r#"{"add":"work"}"#);
+        change(&mut other, &[LINA], r#"{"name":"Boss"}"#);
+        change(&mut other, &["p/omar@example.org"], r#"{"add":"Friends"}"#);
+        let mut none = here.clone();
+        none.join(&other, |_| None);
+        assert!(none.chats == here.chats, "an account that is not here");
+        here.join(&other, |key| (key == ME).then(|| ME.to_owned()));
+        assert_eq!(names(&here), ["Club", "Work", "Friends"]);
+        assert_eq!(here.of(ME, &[LINA]).name, "Sister");
+        assert_eq!(here.of(ME, &[HOME]).section, 2, "the Work that is here");
+        assert_eq!(here.of(ME, &["p/omar@example.org"]).section, 3);
     }
 
     #[test]

@@ -23,6 +23,8 @@ import "../../../ui/tests/support"
 // with one name), twinsopen (all of them open), twinsreply (the reply to both). merged (two addresses
 // in one chat, with the choice of the address open). With HYPERBOX_DEMO_SHARED_THREAD=1: shared (a reply to
 // one of two unrelated people whose mail is in one thread). event (a new event with a group).
+// The person's own order: arranged (a pin, sections and a group with an own name, open), pinmenu (the
+// menu of a chat), naming (its name), sectionpick (Move to section), sectionmenu (the menu of a section).
 Item {
     id: test
     readonly property bool busy: true
@@ -45,6 +47,9 @@ Item {
         look.setValue("chatStyle", state === "flat" ? "flat" : "bubbles")
         look.setValue("chatMerges", state === "merged" ? JSON.stringify({ '[1,"sam@example.com"]': [["lina.haddad@example.com", "karim.mansour@example.org"]] }) : undefined)
         look.setValue("chatSpacing", state === "flat" ? "compact" : "comfortable")
+        look.setValue("chatArrangement", ordered ? JSON.stringify({
+            sections: [{ id: 1, name: "Family" }, { id: 2, name: "Work" }, { id: 3, name: "Club", closed: true }],
+            chats: { '[1,"sam@example.com"]': { "p/lina.haddad@example.com": { pinned: true, name: "Sister" }, "p/karim.mansour@example.org": { section: 1 } } } }) : undefined)
         place.setValue("lastChat", "")
         place.setValue("lastMailbox", undefined)
         place.setValue("fullView", false)
@@ -67,6 +72,8 @@ Item {
     // Who the mail that starts the chat goes to.
     readonly property var disguised: state === "disguise" ? [mallory] : state.startsWith("twins") ? twins : null
     readonly property string disguisedKey: disguised ? "1/p/" + disguised.map(p => p.email).join(",") : ""
+
+    readonly property bool ordered: ["arranged", "pinmenu", "naming", "sectionpick", "sectionmenu"].includes(state)
 
     property var shell: null
     readonly property var chats: shell?.chatList ?? null
@@ -93,7 +100,12 @@ Item {
         const none = part([])
         if (["chat", "flat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus",
              "box", "write", "tall", "crowd", "everyone", "changed", "lost", "sent", "after"].includes(state)) click(row("Lina"))
-        else if (state === "merged") shell.openChat("1/p/karim.mansour@example.org")
+        else if (ordered) {
+            const key = chats.sections.groups.chats[0].key
+            chats.arrangementRequested(chats.book.arranged(key, JSON.stringify({ name: "Project team" })))
+            chats.arrangementRequested(chats.book.arranged(key, JSON.stringify({ place: 2 })))
+            shell.openChat(key)
+        } else if (state === "merged") shell.openChat("1/p/karim.mansour@example.org")
         else if (state === "shared") shell.openChat("1/p/nora@customer.example.net")
         else if (state === "event") shell.openChat(chats.sections.groups.chats[0].key)
         else if (state === "group" || state === "both") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
@@ -193,6 +205,12 @@ Item {
                       Qt.callLater(() => test.shell.compose.reply(true))
                   }
                   else if (test.state === "event") test.click(test.find(test.shell.chatPane, c => c.objectName === "chatEvent"))
+                  else if (test.ordered && test.state !== "arranged") {
+                      const about = test.state === "sectionmenu" ? test.find(test.chats.listView, c => c.objectName === "chatSection" && c.name === "Work") : test.row("Sister")
+                      input.mouseClick(about, 120, 16, Qt.RightButton, Qt.NoModifier, -1)
+                      if (test.state === "naming") test.chats.arrange.chatMenu.itemAt(1).click()
+                      if (test.state === "sectionpick") test.chats.arrange.chatMenu.itemAt(2).click()
+                  }
                   else if (test.state === "many") test.chats.listView.contentY = 3300
               } },
             { what: "at rest", until: () => test.rested(test.pause), then: () => {

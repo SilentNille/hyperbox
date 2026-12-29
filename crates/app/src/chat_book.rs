@@ -594,7 +594,9 @@ pub struct ChatBookRust {
 impl Default for ChatBookRust {
     fn default() -> Self {
         Self {
-            json: QString::from(list(&[], (&Arrangement::default(), &HashMap::new()), None, "", 0).as_str()),
+            json: QString::from(
+                list(&[], (&Arrangement::default(), &HashMap::new()), None, "", 0).as_str(),
+            ),
             loading: true,
             error: QString::default(),
             current_json: QString::default(),
@@ -623,9 +625,8 @@ impl cxx_qt::Initialize for qobject::ChatBook {
                     let current = chats.iter().find(|c| c.key == key);
                     let accounts = saved_keys();
                     let arranged = (&shown.arrangement, &accounts);
-                    let current = current.map_or_else(String::new, |c| {
-                        json!(Shown::new(c, arranged)).to_string()
-                    });
+                    let current = current
+                        .map_or_else(String::new, |c| json!(Shown::new(c, arranged)).to_string());
                     let json = list(&chats, arranged, shown.account, &shown.filter, shown.limit);
                     (chats, json, current)
                 });
@@ -777,7 +778,11 @@ impl qobject::ChatBook {
         let Some(account) = account_of(&key).and_then(saved_key) else {
             return false;
         };
-        let found = choice(&self.view.borrow().arrangement, &account, &book().keys_of(&key));
+        let found = choice(
+            &self.view.borrow().arrangement,
+            &account,
+            &book().keys_of(&key),
+        );
         found.pinned || found.section > 0
     }
 }
@@ -879,16 +884,32 @@ mod tests {
         };
         let all = made(None, "");
         assert_eq!(all["pinned"]["chats"][0]["title"], "Sister");
-        assert_eq!(all["pinned"]["chats"][0]["people"][0]["email"], "lina@example.com");
+        assert_eq!(
+            all["pinned"]["chats"][0]["people"][0]["email"],
+            "lina@example.com"
+        );
         assert_eq!(all["pinned"]["unread"], 2);
         assert_eq!(all["own"][0]["name"], "Work");
-        assert_eq!((&all["own"][0]["total"], &all["own"][0]["unread"]), (&json!(2), &json!(5)));
-        assert_eq!((&all["own"][1]["name"], &all["own"][1]["total"]), (&json!("Old"), &json!(0)));
+        assert_eq!(
+            (&all["own"][0]["total"], &all["own"][0]["unread"]),
+            (&json!(2), &json!(5))
+        );
+        assert_eq!(
+            (&all["own"][1]["name"], &all["own"][1]["total"]),
+            (&json!("Old"), &json!(0))
+        );
         assert_eq!(all["people"]["total"], 1, "the other account's Lina");
         assert_eq!(all["people"]["chats"][0]["account"], 2);
-        assert_eq!((&all["groups"]["total"], &all["automated"]["total"]), (&json!(0), &json!(0)));
+        assert_eq!(
+            (&all["groups"]["total"], &all["automated"]["total"]),
+            (&json!(0), &json!(0))
+        );
         assert_eq!(made(None, "SIST")["pinned"]["total"], 1, "by its own name");
-        assert_eq!(made(None, "lina@")["pinned"]["total"], 1, "and by its address");
+        assert_eq!(
+            made(None, "lina@")["pinned"]["total"],
+            1,
+            "and by its address"
+        );
         assert_eq!(made(Some(AccountId(2)), "")["pinned"]["total"], 0);
     }
 
@@ -911,7 +932,8 @@ mod tests {
         let mixed = to(&["noreply@shop.example.com", "lina@example.com"]);
         assert_eq!(closed(&mixed), "");
         let json: serde_json::Value =
-            serde_json::from_str(&list(&[to(&["noreply@example.com"])], bare(), None, "", 9)).unwrap();
+            serde_json::from_str(&list(&[to(&["noreply@example.com"])], bare(), None, "", 9))
+                .unwrap();
         assert_eq!(json["automated"]["chats"][0]["closed"], "noReply");
         assert_eq!(
             json["automated"]["chats"][0]["to"][0]["email"],
