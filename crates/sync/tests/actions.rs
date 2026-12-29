@@ -14,7 +14,7 @@ use hyperbox_core::contract::model::{
 use hyperbox_core::contract::query::Query;
 use hyperbox_core::contract::session::Session;
 use hyperbox_core::contract::source::{Action, Change, RemoteFolder};
-use hyperbox_sync::{DEFAULT_POLL, DEFAULT_UNDO_WINDOW, Engine, Event};
+use hyperbox_sync::{DEFAULT_POLL, DEFAULT_UNDO_WINDOW, Engine, Event, Part};
 
 const OFFLINE: Error = Error::Offline(String::new());
 
@@ -572,6 +572,56 @@ async fn imap_restore_puts_each_message_back_in_its_own_folder() {
     t.engine.restore(own).await.unwrap();
     run_for(1).await;
     assert_eq!(t.fake.script().applied.len(), sent + 2);
+}
+
+/// An action on some Messages of a Thread leaves the others where they are.
+#[tokio::test(start_paused = true)]
+async fn an_action_on_a_part_of_a_thread_leaves_the_rest_alone() {
+    let t = answered_thread(imap_account(), imap_folders(), ["INBOX", "INBOX", "INBOX"]).await;
+    let inbox = own_folders(&t, &[1, 3]).await;
+    let (thread, meta) = t.find(2).await;
+    let part = Part {
+        thread,
+        only: Some(vec![meta.id]),
+    };
+    let travel = t.folder_id("Travel").await;
+    let inbox_id = t.folder_id("INBOX").await;
+    (t.engine.move_to(part.clone(), vec![travel], vec![inbox_id]))
+        .await
+        .unwrap();
+    assert_eq!(t.find(2).await.1.folders, [travel]);
+    (t.engine.move_to(part.clone(), vec![inbox_id], vec![travel]))
+        .await
+        .unwrap();
+    t.engine.archive(part.clone()).await.unwrap();
+    assert_ne!(t.find(2).await.1.folders, [inbox_id]);
+    t.engine.unarchive(part.clone()).await.unwrap();
+    assert_eq!(t.find(2).await.1.folders, [inbox_id]);
+    t.engine.trash(part).await.unwrap();
+    assert_eq!(
+        t.find(2).await.1.folders,
+        [t.folder_id("Trash").await],
+        "only this one is deleted"
+    );
+    assert_eq!(own_folders(&t, &[1, 3]).await, inbox);
+    run_for(1).await;
+    let trashed = Action::Trash {
+        remote_id: "m2".into(),
+    };
+    assert!(t.fake.script().applied.contains(&trashed));
+    let of_others = |a: &Action| matches!(a, Action::Move { remote_id, .. } | Action::Trash { remote_id } if remote_id != "m2");
+    assert!(!t.fake.script().applied.iter().any(of_others));
+
+    // No Message of the Thread: nothing changes.
+    let none = Part {
+        thread,
+        only: Some(Vec::new()),
+    };
+    assert!(matches!(
+        t.engine.trash(none).await,
+        Err(Error::NotFound(_))
+    ));
+    assert_eq!(own_folders(&t, &[1, 3]).await, inbox);
 }
 
 /// Gmail refuses a change of its Sent label, and gives it back by itself.

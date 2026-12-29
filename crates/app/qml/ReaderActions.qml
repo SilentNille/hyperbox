@@ -13,6 +13,8 @@ Item {
     // The actions of a thread's own window (ReaderWindow): no list there to select in, and no
     // second window.
     property bool windowed: false
+    // The chat that the threads show in; empty for the whole of each thread (AppShell.partKey).
+    readonly property string chat: shell.partKey ?? ""
     readonly property bool inDrafts: !windowed && shell.draftsView
     // Archive, Delete, a move or a spam mark took these threads from where they were.
     signal moved(var ids)
@@ -60,7 +62,9 @@ Item {
     function fromSender(name, address) {
         return action("fromSender", qsTr("All mail from %1").arg(name?.split(" ")[0] || address), "search")
     }
-    function openWindow() { return action("openWindow", qsTr("Open in new window"), "external") }
+    // Why a thread that other chats share does not leave this chat as a whole.
+    function splitReason(c) { return c.split ? qsTr("Another chat has messages of this thread too. Open the thread from Folders to do this.") : "" }
+    function openWindow(c) { return action("openWindow", qsTr("Open in new window"), "external", "", splitReason(c)) }
     // Why Archive is off: the folder the person chose left the server, or the account has none.
     // Both point to the choice in Settings › Accounts.
     function archiveReason(rows) {
@@ -80,7 +84,7 @@ Item {
         entries.push(rows.every(c => c.starred) ? action("unstar", qsTr("Unstar"), "star-fill", Keymap.hint("mail.star")) : action("star", qsTr("Star"), "star", Keymap.hint("mail.star")))
         entries.push(rows.some(c => c.unread) ? action("read", qsTr("Mark as read"), "mark-read", Keymap.hint("mail.toggleRead")) : action("unread", qsTr("Mark as unread"), "mark-unread", Keymap.hint("mail.toggleRead")))
         if (bulk) {
-            if (rows.length === 1) entries.push(openWindow())
+            if (rows.length === 1) entries.push(openWindow(first))
             // The selection menu (artboard MenuSelection): Clear selection, then Delete. Select
             // unread replaces the selection.
             if (shell.canSelectUnread) entries.push(action("selectUnread", qsTr("Select unread"), "check-square"))
@@ -90,9 +94,9 @@ Item {
             return entries
         } else {
             entries.push({separator:true})
-            if (!windowed) entries.push(openWindow())
+            if (!windowed) entries.push(openWindow(first))
             if (first.fromAddress) entries.push(fromSender(first.fromName, first.fromAddress))
-            entries.push(action("savePdf", qsTr("Save as PDF"), "download"))
+            entries.push(action("savePdf", qsTr("Save as PDF"), "download", "", splitReason(first)))
             if (!windowed && !shell.chatActive) entries.push(action("select", qsTr("Select"), "check-square", Keymap.hint("mail.select")))
         }
         entries.push({separator:true})
@@ -150,7 +154,7 @@ Item {
     }
     function refreshCurrent() {
         if (current?.id !== shell.currentThread) current = null
-        if (shell.currentThread >= 0) MailService.requestThreadMenu(shell.currentThread)
+        if (shell.currentThread >= 0) MailService.requestThreadMenu(shell.currentThread, chat)
     }
     function dismiss() {
         pending = null
@@ -170,7 +174,7 @@ Item {
         const ids = !alone && (bulk || selected.includes(id)) ? selected.slice() : [id]
         pending = { id, ids, kind, point: anchor ? anchor.mapToItem(actions, x, y) : Qt.point(0, 0),
                     keyboard, command, above, via, alone, data: {} }
-        for (const item of ids) MailService.requestThreadMenu(item)
+        for (const item of ids) MailService.requestThreadMenu(item, chat)
     }
     function showThread(id, anchor, x, y, keyboard, via = "context_menu") {
         request(id, "menu", anchor, x, y, keyboard, "", false, false, via)
@@ -196,6 +200,7 @@ Item {
         target: MailService
         function onThreadMenuReady(id, json) {
             const value = JSON.parse(json)
+            if (value && value.chat !== actions.chat) return
             const row = value ? Object.assign({}, value, {id}) : null
             if (id === actions.shell.currentThread) actions.current = row
             const req = actions.pending
@@ -259,7 +264,7 @@ Item {
         return c.inInbox ? c.inboxId : -1
     }
     function move(rows, destination) {
-        for (const c of rows) MailService.moveThread(c.id, destination, sourceFolder(c))
+        for (const c of rows) MailService.moveThread(c.id, destination, sourceFolder(c), chat)
     }
     // The action is the selection's: its rows leave together.
     function onChecked(rows) { return !alone && selected.length > 0 && rows.every(row => selected.includes(row.id)) }
@@ -284,7 +289,7 @@ Item {
         case "copy": stack.copyText(pageTarget.text); return
         case "copyLink": stack.copyText(pageTarget.link); return
         case "selectAll": pageTarget.selectAll(); return
-        case "unreadFrom": shell.stopAutoRead(messageThread); MailService.markUnreadFrom(messageThread, m.id); return
+        case "unreadFrom": shell.stopAutoRead(messageThread); MailService.markUnreadFrom(messageThread, m.id, chat); return
         case "fromSender": shell.searchSender(m ? m.sender.email : c.fromAddress); return
         case "move": picker.rows = rows.slice(); picker.bulk = onChecked(rows); picker.query = ""; picker.open(); picker.input.forceActiveFocus(); return
         case "openWindow": shell.openThreadWindow(c.id); return
@@ -304,10 +309,10 @@ Item {
             case "delete": shell.threads.trash(row.id); break
             case "spam": case "notSpam": case "inbox":
                 if (id === "spam") move([row], row.spamId)
-                else MailService.moveThread(row.id, row.inboxId, row.inSpam ? row.spamId : row.inTrash ? row.trashId : sourceFolder(row))
+                else MailService.moveThread(row.id, row.inboxId, row.inSpam ? row.spamId : row.inTrash ? row.trashId : sourceFolder(row), chat)
                 break
-            case "star": case "unstar": MailService.setStarred(row.id, id === "star"); break
-            case "read": case "unread": shell.stopAutoRead(row.id); MailService.setUnread(row.id, id === "unread"); break
+            case "star": case "unstar": MailService.setStarred(row.id, id === "star", chat); break
+            case "read": case "unread": shell.stopAutoRead(row.id); MailService.setUnread(row.id, id === "unread", chat); break
             }
         }
         const ids = rows.map(row => row.id)

@@ -11,7 +11,7 @@ use hyperbox_core::contract::store::Store;
 use hyperbox_core::contract::{Error, Result};
 use serde_json::{Value, json};
 
-use crate::{compose, view};
+use crate::{chat_book, compose, view};
 
 const DESTINATIONS: &[(FolderRole, &str)] = &[
     (FolderRole::Inbox, "inbox"),
@@ -42,8 +42,21 @@ fn destination(folder: &Folder, account: &Account) -> Option<(usize, &'static st
     }
 }
 
-pub fn context(store: &dyn Store, id: ThreadId, accounts: &[Account]) -> Result<Value> {
-    let messages = match store.thread(id) {
+type Messages = Vec<(MessageMeta, MessageBody)>;
+
+/// The Messages of the thread that the chat `key` has (all without a key), and whether other
+/// chats have more of it.
+pub fn messages(store: &dyn Store, id: ThreadId, key: &str) -> Result<(Messages, bool)> {
+    let mut messages = store.thread(id)?;
+    let only = chat_book::only(key, &messages);
+    if let Some(ids) = &only {
+        messages.retain(|(m, _)| ids.contains(&m.id));
+    }
+    Ok((messages, only.is_some()))
+}
+
+pub fn context(store: &dyn Store, id: ThreadId, key: &str, accounts: &[Account]) -> Result<Value> {
+    let (messages, split) = match messages(store, id, key) {
         Err(Error::NotFound(_)) => return Ok(Value::Null),
         result => result?,
     };
@@ -100,6 +113,8 @@ pub fn context(store: &dyn Store, id: ThreadId, accounts: &[Account]) -> Result<
     Ok(json!({
         "accountId": account.id, "accountName": account.name, "accountTone": account.tone,
         "newest": latest.id, "subject": latest.subject,
+        // Whose Messages these are: an answer for another chat is not an answer for this one.
+        "chat": key, "split": split,
         "fromName": sender.map(view::display_name).unwrap_or_default(),
         "fromAddress": sender.map_or("", |a| a.email.as_str()), "canReplyAll": compose::can_reply_all(latest, &own),
         "canReplyList": compose::list_address(latest, &own).is_some(),
@@ -229,7 +244,7 @@ mod tests {
             }
             let (thread, _, _) = store.message(last.unwrap()).unwrap();
             assert_eq!(store.thread(thread).unwrap().len(), folders.len());
-            let menu = context(&store, thread, std::slice::from_ref(&account)).unwrap();
+            let menu = context(&store, thread, "", std::slice::from_ref(&account)).unwrap();
             assert_eq!(menu["canDelete"], expected, "{folders:?}");
         }
     }
@@ -285,7 +300,7 @@ mod tests {
         let (thread, _, _) = store.message(last).unwrap();
         let before = store.thread(thread).unwrap();
 
-        let menu = context(&store, thread, std::slice::from_ref(&account)).unwrap();
+        let menu = context(&store, thread, "", std::slice::from_ref(&account)).unwrap();
         assert_eq!(menu["newest"], last.0);
         assert_eq!(menu["fromAddress"], "a@example.com");
         assert_eq!(menu["unread"], true);
@@ -307,7 +322,7 @@ mod tests {
         assert_eq!(destination_name(&store, thread, travel).unwrap(), "Travel");
         assert!(destination_name(&store, thread, other_inbox).is_err());
         assert_eq!(
-            context(&store, ThreadId(-1), &[account]).unwrap(),
+            context(&store, ThreadId(-1), "", &[account]).unwrap(),
             Value::Null
         );
         assert_eq!(store.thread(thread).unwrap(), before);

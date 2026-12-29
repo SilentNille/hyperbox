@@ -76,9 +76,11 @@ ColumnLayout {
         if (recipients.some(r => r.field === "cc")) ccShown = true
         if (recipients.some(r => r.field === "bcc")) bccShown = true
     }
-    // Chat mode: a chip shows the address when its name does not say who it is (Format.whoLabels).
+    // Chat mode: a chip shows where the mail goes, the address first, so that a long name does not
+    // cut it off. A name that does not say who it is stays out (Format.whoLabels).
     property bool tellApart: false
-    readonly property var labels: tellApart ? Format.whoLabels(recipients) : []
+    readonly property var labels: !tellApart ? [] : Format.whoLabels(recipients).map((label, i) =>
+        label === recipients[i].email ? label : qsTr("%1 (%2)").arg(recipients[i].email).arg(label))
     onSuggestionsChanged: {
         activeSuggestion = 0
         suggestionsDismissed = false

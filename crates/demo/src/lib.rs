@@ -132,6 +132,17 @@ impl DemoSource {
     /// The first demo Account, with more mail to and from its people: a chat of many Threads, for
     /// the timeline of chat mode. It is not in [`DemoSource::new`], whose mail is approved.
     pub fn long_chat() -> Self {
+        Self::with(mail::long_chat)
+    }
+
+    /// The first demo Account, with a thread that two unrelated people share
+    /// ([`mail::shared_thread`]).
+    pub fn shared_thread() -> Self {
+        Self::with(mail::shared_thread)
+    }
+
+    /// The first demo Account with the mail that `more` gives for its address.
+    fn with(more: impl Fn(&str) -> Vec<DemoMessage>) -> Self {
         let mut source = Self::new(1);
         let owner = demo()
             .account(1)
@@ -142,7 +153,7 @@ impl DemoSource {
             .mail
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        mail.extend(mail::long_chat(&owner));
+        mail.extend(more(&owner));
         mail.sort_by_key(|m| std::cmp::Reverse(m.date));
         source
     }

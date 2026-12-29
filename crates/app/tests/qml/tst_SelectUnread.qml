@@ -48,7 +48,7 @@ Item {
             { what: "list ready", until: () => view.count > 8 && shell.currentThread >= 0 && shell.thread !== null,
               then: () => {
                   marked = [threads.threadId(4), threads.threadId(6)]
-                  for (const id of marked) MailService.setUnread(id, true)
+                  for (const id of marked) MailService.setUnread(id, true, "")
               } },
             { what: "three threads are unread", until: () => threads.unreadRows === 3, then: () => {
                 unread = marked.concat([threads.threadId(1)])
@@ -67,7 +67,7 @@ Item {
                 check(same(selected(), unread), "the unread threads: " + selected())
                 check(shell.actionBar.contentItem.Accessible.name === "3 selected", "the bar counts three")
                 check(view.activeFocus, "the list has the focus")
-                MailService.setUnread(marked[0], false)
+                MailService.setUnread(marked[0], false, "")
             } },
             { what: "a thread read after that stays selected", until: () => threads.unreadRows === 2, then: () => {
                 check(same(selected(), unread), "still the three: " + selected())
@@ -90,10 +90,10 @@ Item {
                 check(threads.unreadRows === 0, "no unread row is left: " + threads.unreadRows)
             } },
             // The rows leave before the store has the archive.
-            { what: "the store archived them", until: () => { for (const id of unread) MailService.requestThreadMenu(id); return unread.every(id => archived[id]) },
+            { what: "the store archived them", until: () => { for (const id of unread) MailService.requestThreadMenu(id, ""); return unread.every(id => archived[id]) },
               then: () => key(Qt.Key_Z) },
             { what: "Z brings them back", until: () => unread.every(id => threads.rowOf(id) >= 0), then: () => {
-                for (const id of unread) MailService.setUnread(id, false)
+                for (const id of unread) MailService.setUnread(id, false, "")
             } },
             { what: "all read", until: () => threads.unreadRows === 0, then: () => { threads.toggleChecked(2); commands.open() } },
             { what: "no unread thread: no Select unread", until: () => box.opened && actions.paletteItems.some(i => i.id === "clear"), then: () => {

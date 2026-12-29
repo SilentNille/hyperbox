@@ -55,30 +55,38 @@ pub mod qobject {
         #[cxx_name = "retryAccount"]
         fn retry_account(self: &MailService, account: f64);
 
+        // `chat`, here and below: the key of the chat that the thread shows in. Only the Messages
+        // that this chat has change. Empty: the whole Thread.
         /// Stars the newest Message, or unstars every starred Message of the Thread.
         #[qinvokable]
         #[cxx_name = "setStarred"]
-        fn set_starred(self: &MailService, thread: f64, starred: bool);
+        fn set_starred(self: &MailService, thread: f64, starred: bool, chat: &QString);
         /// Unread: the newest Message; read: every Message of the Thread.
         #[qinvokable]
         #[cxx_name = "setUnread"]
-        fn set_unread(self: &MailService, thread: f64, unread: bool);
+        fn set_unread(self: &MailService, thread: f64, unread: bool, chat: &QString);
 
         /// Reads the target without opening it or changing its read state.
         #[qinvokable]
         #[cxx_name = "requestThreadMenu"]
-        fn request_thread_menu(self: Pin<&mut MailService>, thread: f64);
+        fn request_thread_menu(self: Pin<&mut MailService>, thread: f64, chat: &QString);
         #[qsignal]
         #[cxx_name = "threadMenuReady"]
         fn thread_menu_ready(self: Pin<&mut MailService>, thread: f64, json: QString);
         /// A source of -1 adds only. The engine validates both folder IDs against the thread.
         #[qinvokable]
         #[cxx_name = "moveThread"]
-        fn move_thread(self: &MailService, thread: f64, destination: f64, source: f64);
+        fn move_thread(
+            self: &MailService,
+            thread: f64,
+            destination: f64,
+            source: f64,
+            chat: &QString,
+        );
         /// Back to the Inbox after an archive (Undo of "Send and archive"). A refusal is a notice.
         #[qinvokable]
         #[cxx_name = "unarchiveThread"]
-        fn unarchive_thread(self: &MailService, thread: f64);
+        fn unarchive_thread(self: &MailService, thread: f64, chat: &QString);
         /// Undo of the thread's last delete: each Message goes back to its own folders. A refusal
         /// is a notice.
         #[qinvokable]
@@ -86,7 +94,7 @@ pub mod qobject {
         fn undo_trash(self: &MailService, thread: f64);
         #[qinvokable]
         #[cxx_name = "markUnreadFrom"]
-        fn mark_unread_from(self: &MailService, thread: f64, message: f64);
+        fn mark_unread_from(self: &MailService, thread: f64, message: f64, chat: &QString);
         #[qsignal]
         #[cxx_name = "actionCompleted"]
         fn action_completed(self: Pin<&mut MailService>, text: QString);
@@ -368,6 +376,7 @@ use hyperbox_sync::{AccountState, Event, OutboxState};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::chat_book;
 use crate::commands;
 use crate::menu_actions;
 use crate::service::{Service, SyncWindow, service};
@@ -375,7 +384,7 @@ use account_state::{Since, accounts_text, state_texts};
 
 pub struct MailServiceRust {
     menu_sequence: u64,
-    menu_requests: HashMap<ThreadId, u64>,
+    menu_requests: HashMap<(ThreadId, String), u64>,
     accounts_json: QString,
     now_ms: f64,
     status: QString,
@@ -551,40 +560,48 @@ impl qobject::MailService {
         }
     }
 
-    fn set_starred(&self, thread: f64, starred: bool) {
+    fn set_starred(&self, thread: f64, starred: bool, chat: &QString) {
+        let key = chat.to_string();
         self.run(thread, move |s, id| async move {
-            commands::set_starred(&s.engine, id, starred)
+            let part = chat_book::part(s, id, key).await?;
+            commands::set_starred(&s.engine, part, starred)
                 .await
                 .map(drop)
         });
     }
 
-    fn set_unread(&self, thread: f64, unread: bool) {
+    fn set_unread(&self, thread: f64, unread: bool, chat: &QString) {
+        let key = chat.to_string();
         self.run(thread, move |s, id| async move {
-            commands::set_unread(&s.engine, id, unread).await.map(drop)
+            let part = chat_book::part(s, id, key).await?;
+            commands::set_unread(&s.engine, part, unread)
+                .await
+                .map(drop)
         });
     }
 
-    fn request_thread_menu(mut self: Pin<&mut Self>, thread: f64) {
+    fn request_thread_menu(mut self: Pin<&mut Self>, thread: f64, chat: &QString) {
+        let key = chat.to_string();
         let id = ThreadId(thread as i64);
         let sequence = self.menu_sequence.wrapping_add(1);
         {
             let mut rust = self.as_mut().rust_mut();
             rust.menu_sequence = sequence;
-            rust.menu_requests.insert(id, sequence);
+            rust.menu_requests.insert((id, key.clone()), sequence);
         }
         let s = service();
         let qt = self.qt_thread();
         s.spawn(async move {
             let accounts = s.accounts();
+            let asked = (id, key.clone());
             let result = s
-                .read(move |store| menu_actions::context(store, id, &accounts))
+                .read(move |store| menu_actions::context(store, id, &key, &accounts))
                 .await;
             let _ = qt.queue(move |mut service| {
-                if service.menu_requests.get(&id) != Some(&sequence) {
+                if service.menu_requests.get(&asked) != Some(&sequence) {
                     return;
                 }
-                service.as_mut().rust_mut().menu_requests.remove(&id);
+                service.as_mut().rust_mut().menu_requests.remove(&asked);
                 let context = match result {
                     Ok(context) => context,
                     Err(e) => {
@@ -599,7 +616,8 @@ impl qobject::MailService {
         });
     }
 
-    fn move_thread(&self, thread: f64, destination: f64, source: f64) {
+    fn move_thread(&self, thread: f64, destination: f64, source: f64, chat: &QString) {
+        let key = chat.to_string();
         let qt = self.qt_thread();
         self.run(thread, move |s, id| async move {
             let target = FolderId(destination as i64);
@@ -608,7 +626,8 @@ impl qobject::MailService {
                 .await?;
             // Choosing the source again must never remove it.
             let remove = (source > 0.0 && source != destination).then_some(FolderId(source as i64));
-            commands::move_to(&s.engine, id, vec![target], remove.into_iter().collect()).await?;
+            let part = chat_book::part(s, id, key).await?;
+            commands::move_to(&s.engine, part, vec![target], remove.into_iter().collect()).await?;
             let _ = qt.queue(move |service| {
                 service.action_completed(QString::from(format!("Moved to {name}").as_str()))
             });
@@ -616,9 +635,11 @@ impl qobject::MailService {
         });
     }
 
-    fn unarchive_thread(&self, thread: f64) {
+    fn unarchive_thread(&self, thread: f64, chat: &QString) {
+        let key = chat.to_string();
         self.run(thread, |s, id| async move {
-            commands::unarchive(&s.engine, id).await.map(drop)
+            let part = chat_book::part(s, id, key).await?;
+            commands::unarchive(&s.engine, part).await.map(drop)
         });
     }
 
@@ -628,12 +649,14 @@ impl qobject::MailService {
         });
     }
 
-    fn mark_unread_from(&self, thread: f64, message: f64) {
+    fn mark_unread_from(&self, thread: f64, message: f64, chat: &QString) {
+        let key = chat.to_string();
         let qt = self.qt_thread();
         self.run(thread, move |s, id| async move {
             let targets = s
                 .read(move |store| {
-                    menu_actions::unread_targets(&store.thread(id)?, MessageId(message as i64))
+                    let messages = menu_actions::messages(store, id, &key)?.0;
+                    menu_actions::unread_targets(&messages, MessageId(message as i64))
                 })
                 .await?;
             for target in targets {

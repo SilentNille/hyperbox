@@ -40,6 +40,10 @@ pub mod qobject {
         #[cxx_name = "chatOf"]
         fn chat_of(self: &ChatBook, thread: f64) -> QString;
 
+        /// The chat has mail of the thread.
+        #[qinvokable]
+        fn holds(self: &ChatBook, key: &QString, thread: f64) -> bool;
+
         /// The ids of the chat's unread Threads, as a JSON list.
         #[qinvokable]
         #[cxx_name = "unreadIn"]
@@ -79,17 +83,18 @@ use std::sync::{
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use hyperbox_core::chats::{Book, Chat, ChatThread, Opener, Section};
+use hyperbox_core::chats::{Book, Chat, ChatMessage, ChatThread, Opener, Section};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
-    Account, AccountId, FolderId, FolderRole, ThreadId, ThreadRow,
+    Account, AccountId, Address, FolderId, FolderRole, MessageBody, MessageId, MessageMeta,
+    ThreadId, ThreadRow,
 };
 use hyperbox_core::contract::query::{Query, Term};
 use hyperbox_core::contract::store::{Page, Store};
 use hyperbox_core::merges::{Merges, Set};
 use hyperbox_mcp::settings::account_key;
 use hyperbox_store::{chat_thread_in, opener_in};
-use hyperbox_sync::Event;
+use hyperbox_sync::{Event, Part};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
@@ -172,16 +177,96 @@ pub(crate) fn threads(key: &str) -> Vec<ThreadId> {
     book().threads(key)
 }
 
-/// Keeps those of the Threads that the chat `key` holds.
+/// Keeps those of the Threads that the chat `key` holds, each as a whole.
 pub(crate) fn keep_in(key: &str, ids: &mut Vec<ThreadId>) {
     let book = book();
-    let key = book.resolve(key);
-    ids.retain(|id| book.chat_of(*id) == Some(key));
+    ids.retain(|id| book.holds(key, *id) && !book.is_split(*id));
 }
 
-/// Takes the read receipts out of the rows of a chat.
-pub(crate) fn leave_out_receipts(rows: &mut [ThreadRow]) {
-    book().leave_out_receipts(rows);
+/// The chats that a Thread with these Messages is in: `Book::split`. Empty for a whole one, and
+/// before the first `ChatBook` is made.
+pub(crate) fn split(messages: &[(MessageMeta, MessageBody)]) -> Vec<(String, Vec<MessageId>)> {
+    let (Some(shared), Some((first, _))) = (SHARED.get(), messages.first()) else {
+        return Vec::new();
+    };
+    let mut found: Vec<ChatMessage> = (messages.iter())
+        .map(|(m, _)| ChatMessage::of(m, &[]))
+        .collect();
+    found.sort_by_key(|m| (m.date, m.id));
+    let book = shared.book.read().unwrap_or_else(PoisonError::into_inner);
+    book.split(first.account, &found)
+}
+
+/// Which of these Messages of one Thread the chat `key` has: `None` for all of them, also
+/// without a chat (an empty key). A split Thread that the chat has nothing of gives an empty
+/// list, so an action from there changes nothing.
+pub(crate) fn only(key: &str, messages: &[(MessageMeta, MessageBody)]) -> Option<Vec<MessageId>> {
+    if key.is_empty() {
+        return None;
+    }
+    let parts = split(messages);
+    if parts.is_empty() {
+        return None;
+    }
+    let book = book();
+    let key = book.resolve(key);
+    let theirs = parts.into_iter().find(|(chat, _)| chat == key);
+    Some(theirs.map(|(_, ids)| ids).unwrap_or_default())
+}
+
+/// What an action on the Thread from the chat `key` changes. It goes by the mail that is there
+/// now, not by the last read of the book.
+pub(crate) async fn part(s: &Service, thread: ThreadId, key: String) -> Result<Part> {
+    let only = if key.is_empty() {
+        None
+    } else {
+        (s.engine)
+            .read(move |store| Ok(only(&key, &store.thread(thread)?)))
+            .await?
+    };
+    Ok(Part { thread, only })
+}
+
+/// Makes the rows of the chat `key` say what the chat has of each Thread: no read receipts, and
+/// of a Thread that unrelated people share only the chat's own Messages.
+pub(crate) fn fit(store: &dyn Store, key: &str, rows: &mut [ThreadRow]) -> Result<()> {
+    // The lock is not held over the reads.
+    let shared: Vec<bool> = {
+        let book = book();
+        rows.iter().map(|r| book.is_split(r.id)).collect()
+    };
+    for (row, _) in rows.iter_mut().zip(shared).filter(|(_, shared)| *shared) {
+        let messages = store.thread(row.id)?;
+        if let Some(ids) = only(key, &messages) {
+            let theirs = messages.iter().map(|(m, _)| m);
+            narrow(row, theirs.filter(|m| ids.contains(&m.id)));
+        }
+    }
+    book().leave_out_receipts(key, rows);
+    Ok(())
+}
+
+/// The row of only these Messages (oldest first) of its Thread.
+fn narrow<'a>(row: &mut ThreadRow, messages: impl Iterator<Item = &'a MessageMeta>) {
+    let messages: Vec<_> = messages.collect();
+    let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
+        return;
+    };
+    row.subject = first.subject.clone();
+    row.snippet = last.snippet.clone();
+    row.date = last.date;
+    row.count = messages.len() as u32;
+    row.unread = messages.iter().any(|m| !m.flags.seen);
+    row.starred = messages.iter().any(|m| m.flags.starred);
+    row.automated = messages.iter().all(|m| m.automated);
+    row.has_attachments = (messages.iter()).any(|m| m.attachments.iter().any(|a| !a.inline));
+    row.senders.clear();
+    for m in messages.iter().rev() {
+        let known = |s: &Address| s.email.eq_ignore_ascii_case(&m.from.email);
+        if !row.senders.iter().any(known) {
+            row.senders.push(m.from.clone());
+        }
+    }
 }
 
 /// Reads every Account once, then the Threads that changed.
@@ -302,8 +387,12 @@ fn read_contract(store: &dyn Store, account: AccountId) -> Result<Vec<ChatThread
     Ok(found)
 }
 
-/// The first Message of each of these Threads.
-pub(crate) async fn openers(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<Opener>> {
+/// The first Message that the chat `key` has of each of these Threads.
+pub(crate) async fn openers(s: &Service, key: &str, ids: Vec<ThreadId>) -> Result<Vec<Opener>> {
+    let shared: Vec<ThreadId> = {
+        let book = book();
+        ids.iter().copied().filter(|t| book.is_split(*t)).collect()
+    };
     let asked = ids.clone();
     let read = match s.store_read(move |store| store.openers(&asked)).await {
         Some(read) => read,
@@ -321,6 +410,22 @@ pub(crate) async fn openers(s: &Service, ids: Vec<ThreadId>) -> Result<Vec<Opene
         }
     };
     let mut openers = read?;
+    if !shared.is_empty() {
+        openers.retain(|o| !shared.contains(&o.thread));
+        let key = key.to_owned();
+        let theirs = s.read(move |store| {
+            let mut found = Vec::new();
+            for id in shared {
+                let messages = store.thread(id)?;
+                let only = only(&key, &messages);
+                let has = |m: &&MessageMeta| only.as_ref().is_none_or(|ids| ids.contains(&m.id));
+                let metas = messages.iter().map(|(meta, _)| meta);
+                found.extend(opener_in(id, metas.filter(has)));
+            }
+            Ok(found)
+        });
+        openers.extend(theirs.await?);
+    }
     for opener in &mut openers {
         opener.text = hyperbox_mime::chat_line(&opener.text);
     }
@@ -499,6 +604,10 @@ impl qobject::ChatBook {
     fn chat_of(&self, thread: f64) -> QString {
         let book = book();
         QString::from(book.chat_of(ThreadId(thread as i64)).unwrap_or_default())
+    }
+
+    fn holds(&self, key: &QString, thread: f64) -> bool {
+        book().holds(&key.to_string(), ThreadId(thread as i64))
     }
 
     fn unread_in(&self, key: &QString) -> QString {

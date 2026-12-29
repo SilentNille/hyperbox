@@ -102,7 +102,8 @@ fn a_read_receipt_is_in_no_chat_and_stays_in_its_folder() {
     assert_eq!((threads[0].date, threads[0].unread), (1_000, false));
     let mut rows = f.rows(&inbox);
     assert_eq!((rows[0].count, rows[0].unread), (2, true));
-    f.book().leave_out_receipts(&mut rows);
+    let book = f.book();
+    book.leave_out_receipts(&book.chats()[0].key, &mut rows);
     assert_eq!(
         (rows[0].date, rows[0].count, rows[0].unread),
         (1_000, 1, false)

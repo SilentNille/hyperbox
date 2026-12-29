@@ -255,7 +255,7 @@ Item {
                 x.t.sync()
                 test.check(x.t.rowStatus[7]?.status === "sending" && seen.rows === 2, "sending")
                 const launched = x.t.recordFor(13).launchedAt
-                test.check(launched > 0 && test.same(x.t.outgoingFor(7), [{ kind: "outgoing", key: "o22", messageId: -23, at: launched }])
+                test.check(launched > 0 && test.same(x.t.outgoingFor(7), [{ kind: "outgoing", key: "o22", messageId: -23, at: launched, replyTo: 70 }])
                            && seen.out === 1, "the card from the launch, got " + JSON.stringify(x.t.outgoing))
                 x.t.rows = [test.row(22, "failed", { reason: "550 No such user" })]
                 x.t.sync()

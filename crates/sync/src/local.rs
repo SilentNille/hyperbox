@@ -35,8 +35,8 @@ pub fn set_flags(s: &mut State, id: MessageId, changes: FlagChanges) -> Result<C
 ///
 /// The `All` Folder is always in the action's `add`, also for a Message that is in it already:
 /// the source counts a copy in a virtual mailbox as no copy, so the Inbox copy must move there.
-pub fn archive(s: &mut State, thread: ThreadId) -> Result<Changed> {
-    let t = load(s.store.as_ref(), thread)?;
+pub fn archive(s: &mut State, part: &Part) -> Result<Changed> {
+    let t = load(s.store.as_ref(), part)?;
     let Some(inbox) = t.role(FolderRole::Inbox) else {
         return Ok(Changed::all(t.account.id));
     };
@@ -60,8 +60,8 @@ pub fn archive(s: &mut State, thread: ThreadId) -> Result<Changed> {
 /// Undoes [`archive`] (Undo of "Send and archive"). With an Archive Folder, its Messages move
 /// back to the Inbox. Without one (Gmail's labels, or `All` as the archive), the Messages that
 /// are not in Sent get the Inbox again: archive took the Inbox from those.
-pub fn unarchive(s: &mut State, thread: ThreadId) -> Result<Changed> {
-    let t = load(s.store.as_ref(), thread)?;
+pub fn unarchive(s: &mut State, part: &Part) -> Result<Changed> {
+    let t = load(s.store.as_ref(), part)?;
     let inbox = t
         .role(FolderRole::Inbox)
         .ok_or_else(|| Error::Rejected("This account has no Inbox folder.".into()))?;
@@ -87,11 +87,11 @@ pub fn unarchive(s: &mut State, thread: ThreadId) -> Result<Changed> {
 /// Folder move, as Outlook does; the others (a reply in Sent) stay where they are.
 pub fn move_to(
     s: &mut State,
-    thread: ThreadId,
+    part: &Part,
     add: &[FolderId],
     remove: &[FolderId],
 ) -> Result<Changed> {
-    let t = load(s.store.as_ref(), thread)?;
+    let t = load(s.store.as_ref(), part)?;
     let find = |ids: &[FolderId]| -> Result<Vec<Folder>> {
         ids.iter()
             .map(|id| {
@@ -116,8 +116,8 @@ pub fn move_to(
 
 /// To the trash: locally the Message is only in the Trash Folder (in no Folder when the Account
 /// has none); the server decides when it is gone.
-pub fn trash(s: &mut State, thread: ThreadId) -> Result<Changed> {
-    let t = load(s.store.as_ref(), thread)?;
+pub fn trash(s: &mut State, part: &Part) -> Result<Changed> {
+    let t = load(s.store.as_ref(), part)?;
     let folders: Vec<FolderId> = t
         .role(FolderRole::Trash)
         .map(|f| f.id)
@@ -304,11 +304,33 @@ impl ThreadFacts {
     }
 }
 
-fn load(store: &dyn Store, thread: ThreadId) -> Result<ThreadFacts> {
-    let messages: Vec<MessageMeta> = store.thread(thread)?.into_iter().map(|(m, _)| m).collect();
+/// What an action changes: a Thread, or only these Messages of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub thread: ThreadId,
+    pub only: Option<Vec<MessageId>>,
+}
+
+impl Part {
+    pub fn has(&self, message: MessageId) -> bool {
+        self.only.as_ref().is_none_or(|ids| ids.contains(&message))
+    }
+}
+
+impl From<ThreadId> for Part {
+    fn from(thread: ThreadId) -> Self {
+        Self { thread, only: None }
+    }
+}
+
+fn load(store: &dyn Store, part: &Part) -> Result<ThreadFacts> {
+    let messages: Vec<MessageMeta> = (store.thread(part.thread)?.into_iter())
+        .map(|(m, _)| m)
+        .filter(|m| part.has(m.id))
+        .collect();
     let first = messages
         .first()
-        .ok_or_else(|| Error::NotFound(format!("thread {}", thread.0)))?;
+        .ok_or_else(|| Error::NotFound(format!("thread {}", part.thread.0)))?;
     let account = account(store, first.account)?;
     let folders = store.folders(account.id)?;
     Ok(ThreadFacts {

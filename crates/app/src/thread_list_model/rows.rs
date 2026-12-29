@@ -185,14 +185,15 @@ fn opener(row: &Row, value: impl Fn(&Opener) -> QVariant) -> QVariant {
     row.opener.as_ref().map_or_else(QVariant::default, value)
 }
 
-/// Gives the rows of a chat their Threads' first Messages.
+/// Gives the rows of the chat `key` their Threads' first Messages.
 pub(super) async fn add_openers(
     s: &Service,
+    key: &str,
     rows: &mut [Row],
 ) -> hyperbox_core::contract::Result<()> {
     let ids = rows.iter().map(|r| r.thread.id).collect();
     let accounts = s.accounts();
-    let openers = crate::chat_book::openers(s, ids).await?;
+    let openers = crate::chat_book::openers(s, key, ids).await?;
     let mut by_thread: HashMap<ThreadId, _> = openers.into_iter().map(|o| (o.thread, o)).collect();
     for row in rows {
         let account = accounts.iter().find(|a| a.id == row.thread.account);

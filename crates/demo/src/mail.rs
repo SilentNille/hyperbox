@@ -710,6 +710,45 @@ pub fn long_chat(owner: &str) -> Vec<DemoMessage> {
     out.into_iter().flatten().collect()
 }
 
+const SHARED_THREAD_ROW: usize = 190;
+
+/// One thread that holds the mail of two people who have nothing to do with each other: a
+/// customer, with an answer, then a friend. Its headers join them, as a mail program does that
+/// reuses an old mail for a new one. Nora's mail and Ben's mail are unread.
+pub fn shared_thread(owner: &str) -> Vec<DemoMessage> {
+    let me = address(None, owner);
+    let nora = address(Some("Nora Quist"), "nora@customer.example.net");
+    let ben = address(Some("Ben Ode"), "ben@example.org");
+    let letter = |from: &Address, to: &Address, minutes: Timestamp, text: &str| Letter {
+        mine: from == &me,
+        from: from.clone(),
+        to: vec![to.clone()],
+        date: TODAY + minutes * MINUTE,
+        text: text.into(),
+        html: None,
+        files: Vec::new(),
+    };
+    let letters = vec![
+        letter(&nora, &me, 10, "Could you send us the new price list?"),
+        letter(&me, &nora, 20, "You have it by Friday."),
+        letter(&ben, &me, 30, "Beach on Saturday? I bring the ball."),
+    ];
+    let summary = ThreadSummary {
+        from: String::new(),
+        subject: "Price list".into(),
+        snippet: String::new(),
+        time: String::new(),
+        account: 1,
+        count: letters.len() as u32,
+        unread: true,
+        automated: false,
+        attachment: false,
+    };
+    let mut mail = build_thread(SHARED_THREAD_ROW, &summary, letters);
+    mail[0].flags.seen = false;
+    mail
+}
+
 /// A thread whose reply quotes an image by `cid:` (Outlook names it image001.jpg) without sending
 /// the part again: the reader finds it in the first mail. The quote also names an image that no
 /// mail of the thread has. In Travel, as the long thread, so the approved Inbox keeps its rows.

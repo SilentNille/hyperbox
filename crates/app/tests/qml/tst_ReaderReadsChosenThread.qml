@@ -63,7 +63,7 @@ Item {
         return [
             { what: "another mailbox", then: () => shell.go(-1, "archive", "") },
             { what: "the other mailbox shows", until: () => shell.mailbox === "archive" && shell.currentThread !== first, then: () => {
-                MailService.setUnread(first, true)
+                MailService.setUnread(first, true, "")
                 shell.go(-1, "inbox", "")
             } },
         ]
@@ -78,7 +78,7 @@ Item {
                 first = shell.threads.threadId(0)
                 second = shell.threads.threadId(1)
                 check(shell.currentThread === first, "the first load opens the newest thread")
-                MailService.setUnread(first, true)
+                MailService.setUnread(first, true, "")
             } },
             ...staysUnread("first load", () => first, () => {}),
 
@@ -136,8 +136,8 @@ Item {
             // The keyboard cursor is the person's choice.
             { what: "the reply closes", then: () => { shell.compose.closeReply(); view.forceActiveFocus() } },
             { what: "the next thread is unread", until: () => !shell.compose.replying, then: () => {
-                MailService.setUnread(shell.threads.threadId(1), true)
-                MailService.setUnread(shell.threads.threadId(2), true)
+                MailService.setUnread(shell.threads.threadId(1), true, "")
+                MailService.setUnread(shell.threads.threadId(2), true, "")
             } },
             { what: "the arrow key", until: () => view.itemAtIndex(1).unread && view.itemAtIndex(2).unread, then: () => {
                 view.forceActiveFocus()

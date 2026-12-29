@@ -324,14 +324,17 @@ impl Service {
     /// The demo: the three demo Accounts, each synced from its `DemoSource`. With
     /// `HYPERBOX_DEMO_COPIES=n` every Account serves its mail `n` times (speed checks); with
     /// `HYPERBOX_DEMO_STATE` every Account syncs in that state (module `staged`); with
-    /// `HYPERBOX_DEMO_LONG_CHAT=1` the first Account has a chat of many Threads.
+    /// `HYPERBOX_DEMO_LONG_CHAT=1` the first Account has a chat of many Threads, and with
+    /// `HYPERBOX_DEMO_SHARED_THREAD=1` a Thread that two unrelated people share.
     async fn demo() -> Result<Parts> {
         let stage = staged::Stage::from_env();
         let copies = std::env::var("HYPERBOX_DEMO_COPIES")
             .ok()
             .and_then(|n| n.parse::<usize>().ok())
             .filter(|&n| n > 0);
-        let long_chat = std::env::var_os("HYPERBOX_DEMO_LONG_CHAT").is_some_and(|v| v == "1");
+        let on = |name| std::env::var_os(name).is_some_and(|v| v == "1");
+        let long_chat = on("HYPERBOX_DEMO_LONG_CHAT");
+        let shared_thread = on("HYPERBOX_DEMO_SHARED_THREAD");
         let store = SqliteStore::in_memory()?;
         // The queue is the engine's own file; the demo keeps it per process, in /tmp.
         let queue =
@@ -353,6 +356,9 @@ impl Service {
                 (None, Some(n)) => Session::single(Arc::new(DemoSource::repeated(tone, n))),
                 (None, None) if long_chat && tone == 1 => {
                     Session::single(Arc::new(DemoSource::long_chat()))
+                }
+                (None, None) if shared_thread && tone == 1 => {
+                    Session::single(Arc::new(DemoSource::shared_thread()))
                 }
                 (None, None) => Session::single(Arc::new(DemoSource::new(tone))),
             };

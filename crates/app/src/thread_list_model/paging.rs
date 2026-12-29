@@ -479,7 +479,7 @@ impl qobject::ThreadListModel {
         };
         let before = Some((last.thread.date, last.thread.id));
         let view = self.view.clone();
-        let in_chat = view.chat().is_some();
+        let key = view.chat().map(str::to_owned);
         let generation = self.generation;
         self.as_mut().rust_mut().fetching = true;
         self.as_mut().update_list_end();
@@ -494,9 +494,9 @@ impl qobject::ThreadListModel {
                 .list_read(move |store| view.threads(store, &view.query(store)?, page))
                 .await;
             let mut page = read.map(|threads| rows(s, threads));
-            if in_chat
+            if let Some(key) = &key
                 && let Ok(rows) = &mut page
-                && let Err(e) = super::rows::add_openers(s, rows).await
+                && let Err(e) = super::rows::add_openers(s, key, rows).await
             {
                 log::warn!("the first messages of a chat did not load: {e}");
             }

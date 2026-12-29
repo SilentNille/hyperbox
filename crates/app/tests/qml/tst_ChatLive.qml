@@ -147,7 +147,7 @@ Item {
             } },
             { what: "the chat is gone", until: () => test.shell.chat === null, then: () => test.flow.toast.actionClicked() },
             { what: "Undo brings it back", until: () => test.shows(test.omar) && test.shell.threads.rowOf(test.thread) === 0, then: () => {
-                MailService.setUnread(test.thread, true)
+                MailService.setUnread(test.thread, true, "")
             } },
 
             // Mark all as read.

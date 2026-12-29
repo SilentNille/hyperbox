@@ -1,10 +1,12 @@
 //! What the chats need of each Thread (docs/adr/0031). An app read on the store file, not part of
 //! the `Store` contract.
 
-use hyperbox_core::chats::{ChatThread, Opener, read_receipt};
+use std::collections::HashMap;
+
+use hyperbox_core::chats::{ChatMessage, ChatThread, Opener, read_receipt};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
-    AccountId, Address, AttachmentInfo, FolderId, MessageMeta, ThreadId, ThreadRow,
+    AccountId, Address, AttachmentInfo, FolderId, MessageId, MessageMeta, ThreadId, ThreadRow,
 };
 use rusqlite::{Row, ToSql};
 
@@ -56,6 +58,19 @@ const THREADS: &str = concat!(
     WHERE "
 );
 
+/// The Messages of the Threads that have more than one.
+const MESSAGES: &str = concat!(
+    "SELECT m.thread, m.id, m.date, m.seen, m.draft, m.automated, ",
+    receipt!("m"),
+    ", m.automated = 1 AND instr(m.attachments, '\"mime_type\":\"message/delivery-status\"') > 0
+        , EXISTS (SELECT 1 FROM message_folders mf JOIN folders d ON d.id = mf.folder
+            WHERE mf.message = m.id AND d.role IN ('trash', 'spam')),
+        m.snippet, m.sender, m.to_list, m.cc_list
+    FROM threads t JOIN messages m ON m.thread = t.id
+    WHERE t.count > 1 AND "
+);
+const OLDEST_FIRST: &str = " ORDER BY m.date, m.id";
+
 impl SqliteStore {
     /// The Account's Threads that are in a chat.
     pub fn chat_threads(&self, account: AccountId) -> Result<Vec<ChatThread>> {
@@ -70,10 +85,24 @@ impl SqliteStore {
     fn chat_threads_where(&self, filter: &str, value: impl ToSql) -> Result<Vec<ChatThread>> {
         let sql = format!("{THREADS}{filter}");
         let mut stmt = self.conn.prepare_cached(&sql).db()?;
-        stmt.query_map([value], chat_thread)
+        let mut threads: Vec<ChatThread> = stmt
+            .query_map([&value], chat_thread)
             .db()?
             .collect::<rusqlite::Result<_>>()
-            .db()
+            .db()?;
+        let sql = format!("{MESSAGES}{filter}{OLDEST_FIRST}");
+        let mut stmt = self.conn.prepare_cached(&sql).db()?;
+        let mut messages: HashMap<ThreadId, Vec<ChatMessage>> = HashMap::new();
+        let mut rows = stmt.query([&value]).db()?;
+        while let Some(r) = rows.next().db()? {
+            let message = chat_message(r).db()?;
+            let thread = ThreadId(r.get(0).db()?);
+            messages.entry(thread).or_default().push(message);
+        }
+        for t in &mut threads {
+            t.messages = messages.remove(&t.id).unwrap_or_default();
+        }
+        Ok(threads)
     }
 
     /// The first Message of each of these Threads that is no draft and no read receipt.
@@ -104,6 +133,24 @@ impl SqliteStore {
     }
 }
 
+fn chat_message(r: &Row) -> rusqlite::Result<ChatMessage> {
+    let mut recipients: Vec<Address> = r.get::<_, Json<_>>(11)?.0;
+    recipients.extend(r.get::<_, Json<Vec<Address>>>(12)?.0);
+    Ok(ChatMessage {
+        id: MessageId(r.get(1)?),
+        date: r.get(2)?,
+        seen: r.get(3)?,
+        draft: r.get(4)?,
+        automated: r.get(5)?,
+        receipt: r.get(6)?,
+        failure: r.get(7)?,
+        hidden: r.get(8)?,
+        snippet: r.get(9)?,
+        from: r.get::<_, Json<_>>(10)?.0,
+        recipients,
+    })
+}
+
 fn chat_thread(r: &Row) -> rusqlite::Result<ChatThread> {
     let from: Address = r.get::<_, Json<_>>(7)?.0;
     let mut recipients: Vec<Address> = r.get::<_, Json<_>>(8)?.0;
@@ -119,6 +166,7 @@ fn chat_thread(r: &Row) -> rusqlite::Result<ChatThread> {
         last_from: r.get::<_, Json<_>>(6)?.0,
         from,
         recipients,
+        messages: Vec::new(),
     })
 }
 
@@ -130,27 +178,15 @@ pub fn chat_thread_in(
     messages: &[&MessageMeta],
     hidden: &[FolderId],
 ) -> Option<ChatThread> {
-    let shown = |m: &&MessageMeta| {
-        !m.flags.draft && !read_receipt(m) && !m.folders.iter().any(|f| hidden.contains(f))
-    };
-    let newest = messages
-        .iter()
-        .copied()
-        .filter(shown)
-        .max_by_key(|m| (m.date, m.id))?;
-    let first = first_of(messages.iter().copied())?;
-    Some(ChatThread {
-        id: row.id,
-        account: row.account,
-        date: newest.date,
-        unread: messages.iter().any(|m| !m.flags.seen && !read_receipt(m)),
-        receipts: messages.iter().filter(|m| read_receipt(m)).count() as u32,
-        automated: row.automated,
-        snippet: newest.snippet.clone(),
-        last_from: newest.from.clone(),
-        from: first.from.clone(),
-        recipients: first.to.iter().chain(&first.cc).cloned().collect(),
-    })
+    let mut found: Vec<ChatMessage> = (messages.iter())
+        .map(|m| ChatMessage::of(m, hidden))
+        .collect();
+    found.sort_by_key(|m| (m.date, m.id));
+    let mut thread = ChatThread::of(row.id, row.account, &found.iter().collect::<Vec<_>>())?;
+    if found.len() > 1 {
+        thread.messages = found;
+    }
+    Some(thread)
 }
 
 fn first_of<'a>(messages: impl IntoIterator<Item = &'a MessageMeta>) -> Option<&'a MessageMeta> {

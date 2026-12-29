@@ -257,7 +257,7 @@ Item {
                   test.unread = test.rowOf(test.held).unread
                   threads.hold = true
                   test.holdAt = Date.now()
-                  MailService.setUnread(test.held, !test.unread)
+                  MailService.setUnread(test.held, !test.unread, "")
               } },
             { what: "while the list holds, a reload's rows wait, 1 s at most", timeout: 3000,
               until: () => test.rowOf(test.held).unread !== test.unread,
@@ -267,7 +267,7 @@ Item {
                   threads.hold = false
                   threads.hold = true
                   test.holdAt = Date.now()
-                  MailService.setUnread(test.held, test.unread)
+                  MailService.setUnread(test.held, test.unread, "")
               } },
             { what: "the end of a hold shows what waited", layout: false, until: () => Date.now() - test.holdAt >= 300,
               then: () => {

@@ -3,7 +3,7 @@
 //! QML (`Format`), with the locale.
 
 use hyperbox_core::contract::model::{
-    Account, Address, Folder, FolderRole, MessageBody, MessageMeta, Timestamp,
+    Account, Address, Folder, FolderId, FolderRole, MessageBody, MessageMeta, Timestamp,
 };
 use hyperbox_core::contract::source::DraftMirror;
 use hyperbox_core::names;
@@ -25,6 +25,20 @@ pub struct Reader {
     /// A "Remind me if no reply" reminder fired for the thread: the header says "No reply yet".
     #[serde(rename = "noReply")]
     pub no_reply: bool,
+    /// The chats that have the messages of a thread that unrelated people share
+    /// (`chat_book::split`). Empty for a thread that is whole.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<ChatPart>,
+}
+
+/// What one chat has of the thread.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ChatPart {
+    pub key: String,
+    /// Of its first message.
+    pub subject: String,
+    pub folders: Vec<String>,
+    pub messages: Vec<i64>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -107,6 +121,43 @@ const HIDDEN_ROLES: [FolderRole; 5] = [
     FolderRole::Important,
 ];
 
+/// [`Reader::folders`] of these messages.
+fn folder_names<'a>(
+    messages: impl Iterator<Item = &'a MessageMeta>,
+    folders: &[Folder],
+) -> Vec<String> {
+    let held: Vec<FolderId> = messages.flat_map(|m| m.folders.iter().copied()).collect();
+    let mut shown: Vec<&Folder> = folders
+        .iter()
+        .filter(|f| f.role.is_none_or(|r| !HIDDEN_ROLES.contains(&r)))
+        .filter(|f| held.contains(&f.id))
+        .collect();
+    // The Inbox first, then by name.
+    shown.sort_by_key(|f| (f.role != Some(FolderRole::Inbox), f.name.to_lowercase()));
+    shown.into_iter().map(|f| f.name.clone()).collect()
+}
+
+/// [`Reader::chats`] of a thread.
+pub fn chat_parts(thread: &[(MessageMeta, MessageBody)], folders: &[Folder]) -> Vec<ChatPart> {
+    (crate::chat_book::split(thread).into_iter())
+        .map(|(key, ids)| {
+            let theirs = || {
+                let metas = thread.iter().map(|(m, _)| m);
+                metas.filter(|m| ids.contains(&m.id))
+            };
+            ChatPart {
+                key,
+                subject: theirs()
+                    .next()
+                    .map(|m| m.subject.clone())
+                    .unwrap_or_default(),
+                folders: folder_names(theirs(), folders),
+                messages: ids.iter().map(|id| id.0).collect(),
+            }
+        })
+        .collect()
+}
+
 /// The reader of a thread in `account`, whose Folders are `folders`.
 pub fn reader(
     thread: &[(MessageMeta, MessageBody)],
@@ -123,13 +174,6 @@ pub fn reader(
             && has_role(meta, folders, FolderRole::Trash)
             && !has_role(meta, folders, FolderRole::Drafts)
     };
-    let mut shown: Vec<&Folder> = folders
-        .iter()
-        .filter(|f| f.role.is_none_or(|r| !HIDDEN_ROLES.contains(&r)))
-        .filter(|f| thread.iter().any(|(m, _)| m.folders.contains(&f.id)))
-        .collect();
-    // The Inbox first, then by name.
-    shown.sort_by_key(|f| (f.role != Some(FolderRole::Inbox), f.name.to_lowercase()));
     Reader {
         subject: thread
             .first()
@@ -141,13 +185,14 @@ pub fn reader(
             address: account.address.clone(),
             tone: account.tone,
         },
-        folders: shown.into_iter().map(|f| f.name.clone()).collect(),
+        folders: folder_names(thread.iter().map(|(m, _)| m), folders),
         messages: thread
             .iter()
             .filter(|(meta, _)| !discarded(meta))
             .map(|(meta, body)| message_view(meta, body, account, folders, own))
             .collect(),
         no_reply: false,
+        chats: Vec::new(),
     }
 }
 
