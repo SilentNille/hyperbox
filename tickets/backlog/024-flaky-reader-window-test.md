@@ -17,3 +17,4 @@
 - [ ] Each passes 20 of 20 runs.
 
 ## Log
+- 2026-12-29, final test after T-030: `tst_SettingsNavigation` fails in some runs with "the focus stays in the menu" and "the focus moves into the account page". The same app code gave 2 of 8, 0 of 8 and 8 of 8 passes within a few minutes. Without the Grouping part of T-030 it failed 4 of 8. So it follows the state of the Mac, probably a window that is not the active one (not proven). `tst_MailRefresh` failed once with the others and passed 4 of 4 after that.

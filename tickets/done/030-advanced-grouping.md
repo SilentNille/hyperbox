@@ -42,3 +42,12 @@ Known limits:
 - Undo of a move puts back the choices from before it, so a merge or a mark made while the toast is open is lost.
 - The grouping button is about the open chat. Merge with… is in the menu at the top of the chat, not in the button's menu.
 - When the store is made anew, a thread id can name another thread. A move then counts for it only if it is with the same people.
+
+## Final test of T-026 to T-030 (2026-12-29, merge `a6104f85`)
+- fmt and clippy clean (`collapsible_if` allowed; without the `probe` example, which is for Linux).
+- Rust, all crates but core and app: 2586 run, 2582 passed, 4 failed. Three are in the baseline (T-019). `run_models_cli_does_not_retry_on_timeout` passed alone. `hyperbox-graph`: 129 of 129.
+- Rust, core and app: the run of T-030 above. The core tests and those of `chat_book.rs` ran again: 93 of 93.
+- QML, all: 397 tests. Failed: the three in quarantine. Passed alone after a failure: `tst_MailRefresh`, `tst_SettingsNavigation` (T-024).
+- Search speed with 100,000 mails (limit 20 ms): 2 of 3 runs passed. In the third the first search of a rare word took 30 ms, with a median below 1 ms. First load of the chats: 564 to 643 ms (limit 1 s).
+- Classic: both themes are the same as the baseline, byte for byte. The first light capture differed, a new one did not.
+- Not checked: Linux and real accounts.
