@@ -4,8 +4,9 @@ import QtQuick.Templates as T
 import Hyperbox
 import Hyperbox.Ui
 
-// The chats in the sidebar's place (docs/adr/0031): People, Groups and Automated, newest first,
-// with a filter. A chat's row has its face, name, newest line, time and unread threads.
+// The chats in the sidebar's place (docs/adr/0031): the pinned ones, the person's own sections, then
+// People, Groups and Automated, each newest first, with a filter. A chat's row has its face, name,
+// newest line, time and unread threads.
 //     ChatList { account: -1; current: "1/p/lina@example.com"; onChatActivated: key => … }
 Item {
     id: root
@@ -27,6 +28,13 @@ Item {
     // The chats that the person merged, as the settings have them (hyperbox_core::merges).
     property string merges: "{}"
     onMergesChanged: book.setMerges(merges)
+    // The person's pins, names and sections, as the settings have them (hyperbox_core::arrange).
+    property string arrangement: "{}"
+    onArrangementChanged: book.setArrangement(arrangement)
+    signal arrangementRequested(string arrangement)
+    // The person deleted the section `name`; `before` brings it back.
+    signal sectionRemoved(string name, string before)
+    readonly property alias arrange: arrange
     readonly property bool automatedShown: automated || filtered
     property Component photoResolver: null
     readonly property int islandGap: Theme.islands ? 6 : 0
@@ -43,17 +51,28 @@ Item {
         if (current === "") return null
         const read = book.currentJson ? JSON.parse(book.currentJson) : null
         if (read?.key === current) return read
-        for (const part of [sections.people, sections.groups, sections.automated]) {
-            const found = part.chats.find(c => c.key === current)
+        return chatWith(current)
+    }
+    // The sections in the order of the list, each with its `key`: Captures give only the last three.
+    readonly property var parts: {
+        const kind = (key, name) => Object.assign({ key, name, own: 0, open: !closed[key] }, sections[key] ?? { total: 0, unread: 0, chats: [] })
+        const own = (sections.own ?? []).map(s => Object.assign({}, s, { key: "own:" + s.id, own: s.id, open: !s.closed }))
+        return [kind("pinned", qsTr("Pinned")), ...own, kind("people", qsTr("People")), kind("groups", qsTr("Groups")), kind("automated", qsTr("Automated"))]
+    }
+    function chatWith(key) {
+        for (const part of parts) {
+            const found = part.chats.find(c => c.key === key)
             if (found) return found
         }
         return null
     }
     function namesOf(chat) { return Format.whoLabels(chat.people) }
-    // The name of a chat, with every person in full.
-    function nameOf(chat) { return namesOf(chat).join(", ") || qsTr("Notes to yourself") }
+    // The name of a chat: the person's own one, else every person in full.
+    function nameOf(chat) { return chat.title || namesOf(chat).join(", ") || qsTr("Notes to yourself") }
     // In the list a group has first names, so more of its people show.
-    function shortNameOf(chat) { return chat.people.length > 1 ? namesOf(chat).map(firstName).join(", ") : nameOf(chat) }
+    function shortNameOf(chat) { return !chat.title && chat.people.length > 1 ? namesOf(chat).map(firstName).join(", ") : nameOf(chat) }
+    // An own name does not say who the chat is with: the addresses do.
+    function wholeName(chat) { return chat.title && chat.people.length ? chat.title + " (" + arrange.addresses(chat) + ")" : nameOf(chat) }
     function firstName(name) { return name.split(" ")[0].replace(/,$/, "") }
     function line(chat) {
         const words = chat.snippet || qsTr("No text")
@@ -94,13 +113,28 @@ Item {
     property var closed: ({ automated: true })
     // Captures give their own.
     property var sections: JSON.parse(book.json)
-    readonly property bool nothing: !sections.people.total && !sections.groups.total && !(automatedShown && sections.automated.total)
+    // A section of the person's own that opens: its chats come from the book a moment later.
+    property string opening: ""
+    onSectionsChanged: {
+        if (opening !== "") Qt.callLater(reveal, opening)
+        opening = ""
+    }
+    readonly property bool nothing: !parts.some(p => p.total > 0 && (p.key !== "automated" || automatedShown))
     // The chats on show answer a filter: the book reads on another thread, after the typing.
     property bool filtered: false
 
     ChatBook {
         id: book
         onJsonChanged: root.filtered = search.text.trim() !== ""
+    }
+    ChatArrange {
+        id: arrange
+        book: book
+        own: root.sections.own ?? []
+        arrangement: root.arrangement
+        onRequested: arrangement => root.arrangementRequested(arrangement)
+        onRemoved: (name, before) => root.sectionRemoved(name, before)
+        onFinished: if (!rows.activeFocus && root.visible) rows.forceActiveFocus(rows.quiet ? Qt.MouseFocusReason : Qt.TabFocusReason)
     }
     function applyView() { book.setView(account, search.text, limit) }
     onAccountChanged: {
@@ -115,6 +149,7 @@ Item {
     }
     Component.onCompleted: {
         book.setMerges(merges)
+        book.setArrangement(arrangement)
         applyView()
         book.setCurrent(current)
     }
@@ -128,20 +163,20 @@ Item {
         id: chatRows
         entries: {
             const made = []
-            const labels = { people: qsTr("People"), groups: qsTr("Groups"), automated: qsTr("Automated") }
-            const row = (key, kind, section, more) => Object.assign({ entryKey: key, kind, section, chat: "", open: true, name: "", fullName: "",
+            const row = (key, kind, section, more) => Object.assign({ entryKey: key, kind, section, own: 0, chat: "", open: true, name: "", fullName: "",
                 line: "", date: 0, unread: 0, accountId: -1, people: 0, face: "", email: "", otherFace: "", otherEmail: "" }, more)
-            for (const section of ["people", "groups", "automated"]) {
-                const part = root.sections[section]
-                if (part.total === 0 || section === "automated" && !root.automatedShown) continue
-                const open = root.filtered || !root.closed[section]
-                made.push(row("section:" + section, "section", section, { open, name: labels[section], unread: part.unread }))
+            for (const part of root.parts) {
+                const section = part.key
+                // An empty section of the person's own stays, so that they can rename and delete it.
+                if (part.total === 0 && (!part.own || root.filtered) || section === "automated" && !root.automatedShown) continue
+                const open = root.filtered || part.open
+                made.push(row("section:" + section, "section", section, { open, name: part.name, unread: part.unread, own: part.own }))
                 if (!open) continue
                 for (const chat of part.chats)
                     made.push(row(chat.key, "chat", section, {
-                        chat: chat.key, name: root.shortNameOf(chat), fullName: root.nameOf(chat), line: root.line(chat),
+                        chat: chat.key, name: root.shortNameOf(chat), fullName: root.wholeName(chat), line: root.line(chat),
                         date: chat.date, unread: chat.unread, accountId: chat.account, people: chat.people.length,
-                        face: chat.people[0]?.name || (chat.people[0]?.email ?? ""), email: chat.people[0]?.email ?? "",
+                        face: chat.people.length === 1 && chat.title || chat.people[0]?.name || (chat.people[0]?.email ?? ""), email: chat.people[0]?.email ?? "",
                         otherFace: chat.people[1]?.name || (chat.people[1]?.email ?? ""), otherEmail: chat.people[1]?.email ?? "" }))
                 if (part.total > part.chats.length)
                     made.push(row("more:" + section, "more", section, { name: qsTr("Show more") }))
@@ -276,6 +311,7 @@ Item {
                 if (event.key === Qt.Key_Home) currentIndex = 0
                 else if (event.key === Qt.Key_End) currentIndex = count - 1
                 else if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)) currentItem?.activate()
+                else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) currentItem?.askMenu(0, 0, true)
                 else return
                 event.accepted = true
             }
@@ -288,6 +324,7 @@ Item {
                 required property string kind
                 required property string chat
                 required property string section
+                required property int own
                 required property bool open
                 required property string name
                 required property string fullName
@@ -303,11 +340,31 @@ Item {
                 readonly property bool isChat: kind === "chat"
                 readonly property bool shown: isChat && chat === root.current
                 readonly property var owner: root.account < 0 && root.accounts.length > 1 ? root.accounts.find(a => a.id === accountId) ?? null : null
+                readonly property bool menuOpen: arrange.opened && (isChat ? arrange.chat?.key === chat : own > 0 && arrange.section?.id === own)
+                function askMenu(x, y, keyboard) {
+                    const about = isChat ? root.chatWith(chat) : null
+                    if (about) arrange.showChat(about, row, x, y, keyboard)
+                    else if (kind === "section" && own > 0) arrange.showSection({ id: own, name }, row, x, y, keyboard)
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: eventPoint => {
+                        rows.quiet = true
+                        rows.keyed = false
+                        rows.forceActiveFocus(Qt.MouseFocusReason)
+                        rows.currentIndex = row.index
+                        row.askMenu(eventPoint.position.x, eventPoint.position.y, false)
+                    }
+                }
                 function activate() {
                     if (isChat) root.chatActivated(chat)
                     else if (kind === "more") root.limit += 50
                     // A filter shows every section open.
-                    else if (!root.filtered) {
+                    else if (root.filtered) return
+                    else if (own > 0) {
+                        root.arrangementRequested(book.arranged("", JSON.stringify({ fold: [own, open] })))
+                        root.opening = open ? "" : section
+                    } else {
                         root.closed = Object.assign({}, root.closed, { [section]: open })
                         // A section at the foot of the list opens into view.
                         if (!root.closed[section]) Qt.callLater(root.reveal, section)
@@ -333,7 +390,7 @@ Item {
 
                 readonly property color fillColor: down ? (Theme.islands ? Theme.surfacePressed : Theme.navPressed)
                     : shown ? (Theme.islands ? Theme.surfaceSelected : Theme.navSelected)
-                    : hovered && (isChat || !root.filtered) ? (Theme.islands ? Theme.surfaceHover : Theme.navHover) : "transparent"
+                    : menuOpen || hovered && (isChat || !root.filtered) ? (Theme.islands ? Theme.surfaceHover : Theme.navHover) : "transparent"
                 background: Rectangle {
                     radius: Theme.radiusMd
                     color: row.fillColor

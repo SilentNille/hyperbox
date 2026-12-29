@@ -218,7 +218,10 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         wrapMode: Text.WrapAnywhere
-                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) : root.chat?.addresses?.map(w => w.email).join(", ")
+                        // An own name does not say who is in a group: the addresses do.
+                        maximumLineCount: root.group ? 2 : 100
+                        elide: root.group ? Text.ElideRight : Text.ElideNone
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) + (root.chat.title ? ": " + root.chat.people.map(p => p.email).join(", ") : "") : root.chat?.addresses?.map(w => w.email).join(", ")
                             || (root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }

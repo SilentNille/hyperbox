@@ -368,6 +368,12 @@ impl Book {
         self.merged.get(key).map_or(key, String::as_str)
     }
 
+    /// The keys that the chats in the chat `key` have on their own: its own one when it is not merged.
+    pub fn keys_of<'a>(&'a self, key: &'a str) -> Vec<&'a str> {
+        let parts = self.parts.get(self.resolve(key));
+        parts.map_or_else(|| vec![key], |keys| keys.iter().map(String::as_str).collect())
+    }
+
     /// The Account's Threads, read again. An Account the book does not know changes nothing.
     pub fn replace(&mut self, account: AccountId, threads: Vec<ChatThread>) {
         self.threads.retain(|_, e| e.account != account);

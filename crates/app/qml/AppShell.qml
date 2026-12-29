@@ -35,6 +35,9 @@ AppFrame {
     // The chats that the person merged, as the settings keep them (hyperbox_core::merges).
     property string chatMerges: "{}"
     signal chatMergesRequested(string merges)
+    // The pins, names and sections of the chats, as the settings keep them (hyperbox_core::arrange).
+    property string chatArrangement: "{}"
+    signal chatArrangementRequested(string arrangement)
     // The chat on show is not in the list any more: none is chosen. One that a notification opens
     // later shows all the same.
     onChatAutomatedChanged: {
@@ -43,8 +46,9 @@ AppFrame {
         navigation.hasPage = false
         page = compact ? 0 : 1
     }
-    // The key of a chat in Automated (hyperbox_core::chats) while the list leaves that section out.
-    function hidden(key) { return !chatAutomated && /^\d+\/a\//.test(key) }
+    // The key of a chat in Automated (hyperbox_core::chats) while the list leaves that section out. One
+    // that the person pinned or moved to a section still shows.
+    function hidden(key) { return !chatAutomated && /^\d+\/a\//.test(key) && !(chatList?.book.placed(key) ?? false) }
     readonly property bool chatsShown: chatMode && !chatFolders
     // The key of the chosen chat; empty without one.
     property string chatKey: ""
@@ -2035,6 +2039,10 @@ AppFrame {
                     compact: root.chatCompact
                     automated: root.chatAutomated
                     merges: root.chatMerges
+                    arrangement: root.chatArrangement
+                    onArrangementRequested: arrangement => root.chatArrangementRequested(arrangement)
+                    onSectionRemoved: (name, before) => compose.showToast({ message: qsTr("Deleted the section %1").arg(name), icon: "trash", action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true },
+                        () => root.chatArrangementRequested(before))
                     syncing: root.firstSyncs.length > 0
                     photoResolver: list.photoResolver
                     onChatActivated: key => root.openChat(key)
@@ -2262,7 +2270,7 @@ AppFrame {
     readonly property var commandSources: commands.sources
     readonly property bool paletteKeys: commands.paletteKeys
     readonly property bool globalMenusOpen: moreMenu.visible || sidebar.folderMenuOpen || sidebarOver.folderMenuOpen || paletteOpen || commands.opened
-        || mergePicker.visible || (chatPane?.menu.visible ?? false) || (chatBox?.addressMenu.visible ?? false)
+        || mergePicker.visible || (chatPane?.menu.visible ?? false) || (chatList?.arrange.opened ?? false) || (chatBox?.addressMenu.visible ?? false)
     function openGlobalMore(button, workspacePage) {
         moreMenu.workspacePage = workspacePage
         moreMenu.opener = button
