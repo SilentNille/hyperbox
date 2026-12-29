@@ -1069,7 +1069,10 @@ mod tests {
         // The newest mail names no address of its account: no address of the other one is used.
         let newer = vec![
             thread(4, lina(), &[me()]),
-            work(5, lina(), a("", "list@example.org")),
+            ChatThread {
+                account: WORK,
+                ..thread(5, lina(), &[])
+            },
         ];
         b.update(&[ThreadId(4), ThreadId(5)], newer);
         assert_eq!(from(&b.chats()[0]), (WORK, "me@work.example".to_owned(), 1));
