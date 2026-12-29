@@ -251,6 +251,17 @@ Item {
                     text: root.accounts.find(a => a.id === root.account)?.name ?? qsTr("All accounts")
                 }
             }
+            // What a right-click on the open chat has, where it is easy to find.
+            IconButton {
+                id: grouping
+                objectName: "chatGrouping"
+                visible: root.tools
+                enabled: root.currentChat !== null
+                onNav: true
+                icon.name: "layers"
+                text: qsTr("Group this chat")
+                onClicked: arrange.showChat(root.currentChat, grouping, 0, grouping.height + Theme.space1, visualFocus)
+            }
             IconButton {
                 objectName: "chatCompose"
                 onNav: true

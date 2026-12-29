@@ -78,6 +78,7 @@ fn main() {
                     "qml/ChatArrange.qml",
                     "qml/ChatBox.qml",
                     "qml/ChatDrafts.qml",
+                    "qml/ChatGrouping.qml",
                     "qml/ChatList.qml",
                     "qml/ChatMerge.qml",
                     "qml/ChatPane.qml",
