@@ -4,6 +4,7 @@ import QtTest
 import Hyperbox
 import Hyperbox.Ui
 import "../../../ui/tests/support"
+import "../../../ui/tests/support/reveal.js" as Scroll
 
 // Captures of chat mode (docs/adr/0031) on the real window (Main.qml) in the demo. The out file's
 // name picks the state, the theme, the style and the window size:
@@ -25,6 +26,9 @@ import "../../../ui/tests/support"
 // one of two unrelated people whose mail is in one thread). event (a new event with a group).
 // The person's own order: arranged (a pin, sections and a group with an own name, open), pinmenu (the
 // menu of a chat), naming (its name), sectionpick (Move to section), sectionmenu (the menu of a section).
+// The further choices: toolmenu (the grouping button and its menu), domain (Everyone from a domain),
+// across (a chat of two accounts, with the choice of the address open), acrosspick (Merge with… of all
+// accounts), moved (threads of another chat), movepick (Move to another chat…), grouping (Settings).
 Item {
     id: test
     readonly property bool busy: true
@@ -46,6 +50,7 @@ Item {
         look.setValue("mailView", "chat")
         look.setValue("chatStyle", state === "flat" ? "flat" : "bubbles")
         look.setValue("chatMerges", state === "merged" ? JSON.stringify({ '[1,"sam@example.com"]': [["lina.haddad@example.com", "karim.mansour@example.org"]] }) : undefined)
+        look.setValue("chatTools", further)
         look.setValue("chatSpacing", state === "flat" ? "compact" : "comfortable")
         look.setValue("chatArrangement", ordered ? JSON.stringify({
             sections: [{ id: 1, name: "Family" }, { id: 2, name: "Work" }, { id: 3, name: "Club", closed: true }],
@@ -74,6 +79,8 @@ Item {
     readonly property string disguisedKey: disguised ? "1/p/" + disguised.map(p => p.email).join(",") : ""
 
     readonly property bool ordered: ["arranged", "pinmenu", "naming", "sectionpick", "sectionmenu"].includes(state)
+
+    readonly property bool further: ["toolmenu", "domain", "across", "acrosspick", "moved", "movepick", "grouping"].includes(state)
 
     property var shell: null
     readonly property var chats: shell?.chatList ?? null
@@ -107,6 +114,8 @@ Item {
             shell.openChat(key)
         } else if (state === "merged") shell.openChat("1/p/karim.mansour@example.org")
         else if (state === "shared") shell.openChat("1/p/nora@customer.example.net")
+        else if (state === "across") shell.mergeChats({ key: "1/p/karim.mansour@example.org" }, "2/p/omar.farouk@example.org")
+        else if (further) shell.openChat("1/p/karim.mansour@example.org")
         else if (state === "event") shell.openChat(chats.sections.groups.chats[0].key)
         else if (state === "group" || state === "both") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
@@ -136,13 +145,40 @@ Item {
         if (state === "box") return
         if (state !== "changed") box.textArea.text = state === "tall" ? Array.from({ length: 40 }, (_, i) => "Line " + (i + 1) + " of a long mail.").join("\n") : note
         box.focusText()
-        if (state === "merged") find(box, c => c.objectName === "chatTo").clicked()
+        if (["merged", "across"].includes(state)) find(box, c => c.objectName === "chatTo").clicked()
         if (state === "everyone" || state === "twinsopen") box.allPeople = true
         if (state === "lost") {
             const chats = shell.compose.chats
             chats.put(box.chat.key, Object.assign({}, chats.states[box.chat.key], { lost: true }))
         }
         if (state === "sent" || state === "after") box.send()
+    }
+    function group() {
+        const arrange = chats.arrange
+        if (state === "toolmenu") click(find(chats, c => c.objectName === "chatGrouping"))
+        else if (state === "domain") {
+            shell.openChat("1/p/karim.mansour@example.org")
+            arrange.chat = shell.chat
+            arrange.pick("example.org")
+            arrange.picker.query = "Work"
+        } else if (state === "acrosspick") shell.mergePicker.start(shell.chat)
+        else if (state === "movepick") shell.mergePicker.start(shell.chat, shell.chatPane.listView.itemAtIndex(0).threadId)
+        else if (state === "moved") {
+            shell.moveThread(shell.chat, shell.chatPane.listView.itemAtIndex(0).threadId, "1/p/lina.haddad@example.com")
+            shell.openChat("1/p/lina.haddad@example.com")
+        } else {
+            const key = shell.chat.key
+            shell.chatArrangementRequested(chats.book.arranged(key, JSON.stringify({ rule: ["example.org", "Work"] })))
+            shell.chatMergesRequested(chats.book.marked(key, true))
+            main.openSettingsSection("Appearance")
+            Qt.callLater(openPart)
+        }
+    }
+    function openPart() {
+        const toggle = find(main.contentItem, c => c.objectName === "chatGroupingToggle")
+        if (!toggle) return Qt.callLater(openPart)
+        toggle.clicked()
+        Qt.callLater(() => Scroll.reveal(find(main.contentItem, c => c.objectName === "chatMarkRemove") ?? toggle))
     }
     property real since: 0
     function rested(ms) { return Date.now() - since > ms }
@@ -199,7 +235,8 @@ Item {
                   else if (test.state === "focus") {
                       test.chats.focusCurrent()
                       input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
-                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "lost", "sent", "after", "disguise", "twins", "twinsopen", "merged"].includes(test.state)) test.write()
+                  } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "lost", "sent", "after", "disguise", "twins", "twinsopen", "merged", "across"].includes(test.state)) test.write()
+                  else if (test.further) test.group()
                   else if (test.state === "twinsreply" || test.state === "shared") {
                       test.shell.chatPane.threadOpened(0)
                       Qt.callLater(() => test.shell.compose.reply(true))

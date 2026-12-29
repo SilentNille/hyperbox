@@ -45,8 +45,9 @@ CommandPalette {
     groups: {
         if (moving) {
             const part = (title, chats) => ({ title, items: chats.filter(takes).map(c => ({
-                label: c.people.map(p => whole(p.email)).join(", "), icon: c.people.length > 1 ? "users" : "user", other: c.key,
-                hint: c.people.map(p => p.name).filter(name => name !== "").join(", ") })) })
+                label: c.people.map(p => whole(p.email)).join(", "), icon: c.section === "automated" ? "bot" : c.people.length > 1 ? "users" : "user", other: c.key,
+                // The addresses of a group take the whole line.
+                hint: c.people.length > 1 ? "" : c.people[0].name })) })
             return all ? [part(qsTr("People"), found), part(qsTr("Groups"), all.groups.chats), part(qsTr("Automated"), all.automated.chats)].filter(g => g.items.length) : []
         }
         const items = found.filter(c => fits(c) && c.key !== chat?.key).map(c => {

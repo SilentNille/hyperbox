@@ -151,7 +151,7 @@ Item {
             { what: "the friend's chat", then: () => {
                 test.goesTo(test.friend, "with the customer's thread")
                 test.check(test.emails(test.shell.chat.people) === test.friend, "the customer is no person of the chat")
-                test.check(test.note(test.thread) === "Moved here. With " + test.customer, "the thread says who it is with, got " + test.note(test.thread))
+                test.check(test.note(test.thread) === "Moved here from the chat with " + test.customer, "the thread says who it is with, got " + test.note(test.thread))
             } },
             ...test.replySteps("Dear customer", test.customer),
             { what: "a new mail to the friend", then: () => {

@@ -560,7 +560,7 @@ Item {
                                     style: Theme.text.caption
                                     color: Theme.fgSubtle
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Moved here. With %1").arg(entry.elsewhere)
+                                    text: qsTr("Moved here from the chat with %1").arg(entry.elsewhere)
                                 }
                                 T.AbstractButton {
                                     id: bubble
