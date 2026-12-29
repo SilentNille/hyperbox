@@ -29,6 +29,8 @@ AppFrame {
     property bool chatCompact: false
     property bool chatThreadFull: false
     property bool chatAutomated: true
+    // The button over the list of chats and the further choices of the grouping in the menus.
+    property bool chatTools: false
     property bool chatEnterSends: false
     // A chat is read when the person opens it, not only each thread when it opens.
     property bool chatReads: true
@@ -81,6 +83,8 @@ AppFrame {
     // The chosen chat (`Chat` of hyperbox_core::chats); null without one, or when it is gone.
     readonly property var chat: chatsShown ? chatList?.currentChat ?? null : null
     readonly property var chatAccount: chat ? accounts.find(a => a.id === chat.account) ?? null : null
+    // The chat has mail of the account: a merged one can have that of more than one.
+    function chatIn(account) { return chatKey.startsWith(account + "/") || (chat?.keys.some(k => k.startsWith(account + "/")) ?? false) }
     // The last chat opens again; a compact window starts at the list of chats.
     property bool chatsApplied: false
     onChatsShownChanged: {
@@ -143,6 +147,21 @@ AppFrame {
         const text = compose.chats.textOf(chat)
         chatMergesRequested(chatList.book.separated(chat.key))
         openChat(text?.chat ?? chat.addresses[0]?.key ?? chat.key)
+    }
+    // The sender is a person or a machine from now on: their mail is in one chat of that kind.
+    function markChat(chat, automated) {
+        chatMergesRequested(chatList.book.marked(chat.key, automated))
+        if (chatKey === chat.key) openChat(chat.key, -1, chatVisited === chat.key)
+    }
+    // The thread shows in the chat `to`, or in its own one again (an empty `to`). Its mail and who a
+    // reply goes to stay as they are.
+    function moveThread(chat, thread, to) {
+        const before = chatMerges
+        chatMergesRequested(chatList.book.moved(chat.key, thread, to))
+        if (chatMerges === before) return
+        compose.showToast({ message: to ? qsTr("Moved the thread to another chat") : qsTr("Moved the thread back to its chat"), icon: "move",
+                            action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true },
+            () => chatMergesRequested(before))
     }
     // The chat that the person opened, while it is on show; empty for one that opened by itself.
     property string chatVisited: ""
@@ -248,7 +267,9 @@ AppFrame {
     // Settings › Compose › Default reply: R and the main reply buttons reply to all.
     property bool defaultReplyAll: false
     // In a group's chat they do too: a reply is for everyone in the chat.
-    readonly property bool replyAllFirst: defaultReplyAll || (chatActive && chat.people.length > 1)
+    // A thread that the person moved there is for its own people.
+    readonly property var movedThread: chat?.moved.find(m => m.thread === currentThread) ?? null
+    readonly property bool replyAllFirst: defaultReplyAll || (chatActive && (movedThread ?? chat).people.length > 1)
     // Settings › Advanced › Text editor (Main's `advancedSettings`), for the composers.
     property QtObject editorSettings: null
     signal editorSettingsRequested()
@@ -1304,7 +1325,7 @@ AppFrame {
         pickFirst = true
         mailboxChosen = true
         // Another account than the chat's: none of its chats is chosen yet.
-        if (chatsShown) showChat(account < 0 || chatKey.startsWith(account + "/") ? chatKey : "")
+        if (chatsShown) showChat(account < 0 || chatIn(account) ? chatKey : "")
     }
     // Notifications and history can request a thread before its mailbox rows arrive.
     property real pendingThread: -1
@@ -2040,6 +2061,8 @@ AppFrame {
                     automated: root.chatAutomated
                     merges: root.chatMerges
                     arrangement: root.chatArrangement
+                    tools: root.chatTools
+                    onMarkRequested: (chat, automated) => root.markChat(chat, automated)
                     onArrangementRequested: arrangement => root.chatArrangementRequested(arrangement)
                     onSectionRemoved: (name, before) => compose.showToast({ message: qsTr("Deleted the section %1").arg(name), icon: "trash", action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true },
                         () => root.chatArrangementRequested(before))
@@ -2630,7 +2653,8 @@ AppFrame {
         }
     }
     readonly property alias mergePicker: mergePicker
-    ChatMerge { id: mergePicker; onChosen: (chat, other) => root.mergeChats(chat, other) }
+    ChatMerge { id: mergePicker; accounts: root.chatTools ? root.accounts : []; onChosen: (chat, other) => root.mergeChats(chat, other)
+        onThreadChosen: (chat, thread, other) => root.moveThread(chat, thread, other) }
     // One chat in the list's place.
     Loader {
         id: chatPaneLoader
@@ -2648,13 +2672,14 @@ AppFrame {
             compact: root.chatCompact
             writer: chat ? compose.senderOf({ account: chat.account, from: chat.from }) : null
             markAccount: !root.singleAccount
+            otherAccounts: root.accounts.filter(a => a.id !== root.chat?.account && root.chatIn(a.id)).map(a => a.name)
             model: root.chatRowsIn && root.chatsShown ? inbox : null
             currentIndex: list.currentIndex
             loading: !root.chatRowsIn || inbox.folderLoading
             error: inbox.folderError
             loadingOlder: root.listEnd.state === "loading"
             // An account in its first sync still gets older mail.
-            ended: root.listEnd.state === "end" && !root.firstSyncs.some(s => s.id === root.chat?.account)
+            ended: root.listEnd.state === "end" && !root.firstSyncs.some(s => root.chatIn(s.id))
             notice: offline
             back: root.compact ? qsTr("Chats") : ""
             cornerRoom: list.cornerRoom
@@ -2677,8 +2702,8 @@ AppFrame {
                 Analytics.count("mark_read", "button")
                 for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false, root.chatKey)
             }
-            // In a merged chat the one address that its box shows.
-            onEventRequested: root.eventRequested(chat.account,
+            // In a merged chat the one address that its box shows, and the account of it.
+            onEventRequested: root.eventRequested(chat.addresses.length ? root.chatBox.message.account : chat.account,
                 (chat.addresses.length ? root.chatBox.people : chat.to).map(p => p.email))
             onMergeRequested: mergePicker.start(chat)
             onSeparateRequested: root.separateChat(chat)

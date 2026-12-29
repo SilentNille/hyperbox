@@ -16,9 +16,21 @@ Item {
     // The settings' text now, for Undo.
     property string arrangement
 
+    // The further choices show too.
+    property bool tools: false
+
     // What the open menu, picker or dialog is about: a chat, or a section.
     property var chat: null
     property var section: null
+    // The picker and the name dialog are about everyone from this domain; empty for the chat alone.
+    property string domain
+    // The domain of everyone in the chat; empty when they have more than one.
+    readonly property string sharedDomain: {
+        const all = new Set((chat ? chat.addresses.length ? chat.addresses : chat.people : []).map(p => p.email.split("@").pop().toLowerCase()))
+        return all.size === 1 ? [...all][0] : ""
+    }
+    // The section that the rule for `domain` names; 0 without a rule.
+    readonly property int ruled: (JSON.parse(arrangement).rules ?? []).find(r => r.domain === domain)?.section ?? 0
     // The name dialog makes a new section.
     property bool adding: false
     readonly property bool opened: chatMenu.visible || sectionMenu.visible || picker.visible || naming.visible
@@ -28,9 +40,13 @@ Item {
     readonly property alias picker: picker
     readonly property alias naming: naming
 
+    // The chat is with one sender, by one address.
+    readonly property bool single: chat !== null && chat.people.length === 1 && chat.addresses.length === 0
     signal requested(string arrangement)
     // The section `name` is gone; `before` is the settings' text that has it.
     signal removed(string name, string before)
+    // The one sender of `chat` is a machine, or a person.
+    signal markRequested(var chat, bool automated)
     // All of it closed: the keyboard goes back to the list.
     signal finished()
 
@@ -46,6 +62,16 @@ Item {
     }
     function show(menu, item, x, y, keyboard) { keyboard ? menu.popupFromKeyboard(item) : menu.popup(item, x, y) }
     function change(what) { requested(book.arranged(chat?.key ?? "", JSON.stringify(what))) }
+    function pick(domain) {
+        root.domain = domain
+        picker.query = ""
+        picker.open()
+        picker.input.forceActiveFocus()
+    }
+    // The chat, or everyone from its domain, goes to the section: its id, or the name of a new one.
+    function place(to) {
+        change(domain !== "" ? { rule: [domain, to] } : typeof to === "string" ? { add: to } : { place: to })
+    }
     function name(adding) {
         root.adding = adding
         nameField.text = adding ? "" : section ? section.name : chat.title
@@ -69,11 +95,21 @@ Item {
         MenuItem {
             icon.name: "list"
             text: qsTr("Move to section…")
-            onTriggered: {
-                picker.query = ""
-                picker.open()
-                picker.input.forceActiveFocus()
-            }
+            onTriggered: root.pick("")
+        }
+        MenuSeparator { visible: root.tools && (root.single || root.sharedDomain !== "") }
+        MenuItem {
+            visible: root.tools && root.sharedDomain !== ""
+            icon.name: "globe"
+            text: qsTr("Everyone from %1…").arg(root.sharedDomain)
+            onTriggered: root.pick(root.sharedDomain)
+        }
+        MenuItem {
+            readonly property bool automated: root.chat?.section === "automated"
+            visible: root.tools && root.single
+            icon.name: automated ? "user" : "bot"
+            text: automated ? qsTr("Mark as a person") : qsTr("Mark as automated")
+            onTriggered: root.markRequested(root.chat, !automated)
         }
     }
     Menu {
@@ -109,8 +145,8 @@ Item {
     CommandPalette {
         id: picker
         objectName: "sectionPicker"
-        title: qsTr("Move to section")
-        prefix: qsTr("Move to")
+        title: root.domain !== "" ? qsTr("Everyone from %1").arg(root.domain) : qsTr("Move to section")
+        prefix: root.domain !== "" ? qsTr("Everyone from %1 to").arg(root.domain) : qsTr("Move to")
         placeholder: qsTr("Section name")
         readonly property string words: query.trim()
         groups: {
@@ -118,17 +154,18 @@ Item {
             if (!chat) return []
             const matches = name => name.toLowerCase().includes(words.toLowerCase())
             const kinds = { people: qsTr("People"), groups: qsTr("Groups"), automated: qsTr("Automated") }
-            const items = root.own.map(s => ({ label: s.name, icon: "list", place: s.id, current: !chat.pinned && chat.place === s.id }))
-                .concat([{ label: kinds[chat.section], icon: chat.section === "people" ? "user" : chat.section === "groups" ? "users" : "bot",
-                           place: 0, current: !chat.pinned && chat.place === 0 }])
+            const place = root.domain !== "" ? root.ruled : chat.pinned ? -1 : chat.place
+            const items = root.own.map(s => ({ label: s.name, icon: "list", place: s.id, current: place === s.id }))
+                .concat([root.domain !== "" ? { label: qsTr("No section"), icon: "x", place: 0, current: place === 0 } : { label: kinds[chat.section], icon: chat.section === "people" ? "user" : chat.section === "groups" ? "users" : "bot",
+                           place: 0, current: place === 0 }])
                 .filter(i => matches(i.label))
             const known = root.own.some(s => s.name.toLowerCase() === words.toLowerCase())
             const more = known ? [] : [{ label: words === "" ? qsTr("New section…") : qsTr("New section “%1”").arg(words), icon: "plus", add: words }]
             return [{ title: qsTr("Sections"), items }, { title: qsTr("New"), items: more }].filter(g => g.items.length)
         }
         onActivated: item => {
-            if (item.add === undefined) root.change({ place: item.place })
-            else if (item.add !== "") root.change({ add: item.add })
+            if (item.add === undefined) root.place(item.place)
+            else if (item.add !== "") root.place(item.add)
             else root.name(true)
         }
     }
@@ -162,7 +199,8 @@ Item {
         onAccepted: {
             const name = nameField.text.trim()
             if (wrong || !ofChat && name === "") return
-            root.change(root.adding ? { add: name } : root.section ? { rename: [root.section.id, name] } : { name })
+            if (root.adding) root.place(name)
+            else root.change(root.section ? { rename: [root.section.id, name] } : { name })
             close()
         }
     }

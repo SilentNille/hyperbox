@@ -35,6 +35,9 @@ Item {
     readonly property bool open: held || state !== null
     // The addresses of a merged chat: the mail goes to one of them, and the person can choose which.
     readonly property var ways: chat?.addresses ?? []
+    // They are in more than one account: then the account shows wherever the address does.
+    readonly property bool across: new Set(ways.map(w => w.account)).size > 1
+    readonly property string accountName: drafts.flow.account(message?.account ?? -1)?.name ?? ""
     readonly property alias addressMenu: addressMenu
     // The box is in use: the address that it shows stays, also before the first letter.
     readonly property bool held: holdsFocus || addressMenu.visible
@@ -203,7 +206,7 @@ Item {
                     Layout.leftMargin: 14
                     Layout.rightMargin: 14
                     Layout.topMargin: 9
-                    columns: root.width < 520 || root.allPeople ? 1 : 2
+                    columns: root.width < 520 || root.allPeople || root.across ? 1 : 2
                     columnSpacing: 12
                     rowSpacing: 2
                     T.AbstractButton {
@@ -266,15 +269,16 @@ Item {
                         Menu {
                             id: addressMenu
                             objectName: "chatAddresses"
-                            cardWidth: 320
+                            cardWidth: root.across ? 420 : 320
                             Repeater {
                                 model: root.ways
                                 MenuItem {
                                     required property var modelData
                                     checkable: true
-                                    checked: modelData.email.toLowerCase() === root.people[0]?.email.toLowerCase()
+                                    checked: modelData.account === root.message?.account && modelData.email.toLowerCase() === root.people[0]?.email.toLowerCase()
                                     pathLabel: true
                                     text: modelData.email
+                                    hint: root.across ? qsTr("from %1").arg(root.drafts.flow.account(modelData.account)?.name ?? "") : ""
                                     onTriggered: {
                                         root.drafts.choose(root.chat, modelData)
                                         root.focusText()
@@ -311,8 +315,9 @@ Item {
                         Layout.fillWidth: parent.columns === 1
                         style: Theme.text.caption
                         color: Theme.fgSubtle
-                        elide: Text.ElideRight
-                        text: (root.signed ? qsTr("From %1, with your signature") : qsTr("From %1")).arg(root.from)
+                        elide: root.across ? Text.ElideNone : Text.ElideRight
+                        wrapMode: root.across ? Text.WrapAnywhere : Text.NoWrap
+                        text: (root.signed ? qsTr("From %1, with your signature") : qsTr("From %1")).arg(root.across ? root.from + " (" + root.accountName + ")" : root.from)
                     }
                 }
                 // The text was written to other people than those of the chat now, or from an address
@@ -432,7 +437,7 @@ Item {
                                 color: Theme.fgSubtle
                                 elide: Text.ElideRight
                                 text: root.people.length > 1 ? qsTr("New mail to %1 people").arg(root.people.length)
-                                    : qsTr("New mail to %1").arg((root.ways.length ? root.people[0]?.email : root.labels[0]) ?? "")
+                                    : (root.across ? qsTr("New mail from %1 to %2").arg(root.accountName) : qsTr("New mail to %1")).arg((root.ways.length ? root.people[0]?.email : root.labels[0]) ?? "")
                                 Accessible.ignored: true
                             }
                         }

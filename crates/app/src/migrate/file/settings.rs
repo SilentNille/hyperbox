@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use hyperbox_core::arrange::Arrangement;
 use hyperbox_core::contract::model::{Account, AccountId};
+use hyperbox_core::merges::Merges;
 use hyperbox_mcp::settings::account_key;
 use serde_json::{Map, Value, json};
 
@@ -38,6 +39,8 @@ pub enum Kind {
     Views,
     /// The pins, names and sections of the chats (`hyperbox_core::arrange`).
     Chats,
+    /// The chats that the person merged (`hyperbox_core::merges`).
+    Merged,
 }
 
 use Kind::*;
@@ -71,9 +74,11 @@ pub const KEYS: &[(&str, Kind)] = &[
     ),
     ("appearance/chatThread", Choice(&["beside", "full"])),
     ("appearance/chatAutomated", Bool),
+    ("appearance/chatTools", Bool),
     ("appearance/chatRead", Choice(&["open", "message"])),
     ("appearance/chatEnter", Choice(&["line", "send"])),
     ("appearance/chatArrangement", Chats),
+    ("appearance/chatMerges", Merged),
     ("appearance/readingPane", Choice(&["right", "bottom"])),
     ("appearance/density", Choice(&["compact", "comfortable"])),
     ("appearance/accountStyle", Choice(&["bar", "dot", "icon"])),
@@ -243,6 +248,7 @@ fn valid(kind: Kind, value: &Value) -> Option<Value> {
             Some(json!(Value::Object(map).to_string()))
         }
         Chats => Some(json!(Arrangement::parse(text(value)?).to_text())),
+        Merged => Some(json!(Merges::parse(text(value)?).portable().to_text())),
     }
 }
 
@@ -280,6 +286,7 @@ pub fn merged(
                 Scopes => join_objects(old.as_ref(), &new, |key| scope_key(key, remap, accounts)),
                 Views => join_objects(old.as_ref(), &new, |key| view_key(key, remap)),
                 Chats => join_chats(old.as_ref(), &new, |key| scope_key(key, remap, accounts)),
+                Merged => join_merges(old.as_ref(), &new, |key| scope_key(key, remap, accounts)),
                 Domains => join_domains(old.as_ref(), &new),
                 Theme => theme(&new, themes)?,
                 Text if name == "keyboard/preset" && new == json!("") => return None,
@@ -371,6 +378,14 @@ fn join_chats(old: Option<&Value>, new: &Value, key: impl Fn(&str) -> Option<Str
     let read = |v: &Value| Arrangement::parse(v.as_str().unwrap_or_default());
     let mut all = old.map(read).unwrap_or_default();
     all.join(&read(new), key);
+    json!(all.to_text())
+}
+
+/// The merges here and those of the file.
+fn join_merges(old: Option<&Value>, new: &Value, key: impl Fn(&str) -> Option<String>) -> Value {
+    let read = |v: &Value| Merges::parse(v.as_str().unwrap_or_default());
+    let mut all = old.map(read).unwrap_or_default();
+    all.add(&read(new), key);
     json!(all.to_text())
 }
 
@@ -532,6 +547,43 @@ mod tests {
         assert_eq!(made, want);
         let own = json!(Arrangement::parse(&chats(&key, "Mia").to_string()).to_text());
         assert_eq!(join(name, own, file), None, "the name here stays");
+    }
+
+    #[test]
+    fn the_merged_chats_go_to_the_account_here_and_join_its_own() {
+        let name = "appearance/chatMerges";
+        let merges = |account: &str, sets: Value| json!(json!({ account: sets }).to_string());
+        let key = account_key(7, "ana@example.com");
+        let file = merges(
+            "[3,\"ana@example.com\"]",
+            json!([["lina@example.com", "lina@home.example"]]),
+        );
+        let made = |here: Value| {
+            let made = join(name, here, file.clone()).unwrap();
+            let made = Merges::parse(made.as_str().unwrap());
+            let sets = made.of(&key).iter();
+            sets.map(|s| s.iter().cloned().collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(made(json!("{}")), ["lina@example.com lina@home.example"]);
+        assert_eq!(
+            made(merges(
+                &key,
+                json!([
+                    ["lina@home.example", "lina@old.example"],
+                    ["a@x.example", "b@x.example"]
+                ])
+            )),
+            [
+                "a@x.example b@x.example",
+                "lina@example.com lina@home.example lina@old.example"
+            ]
+        );
+        let other = merges(
+            "[4,\"else@example.com\"]",
+            json!([["a@x.example", "b@x.example"]]),
+        );
+        assert_eq!(join(name, json!("{}"), other), None, "no such account here");
     }
 
     #[test]

@@ -1010,6 +1010,11 @@ Item {
                         onActivated: v => root.appearance.chatEnter = v
                     }
                 }
+                ChatGrouping {
+                    visible: root.appearance.mailView === "chat"
+                    Layout.fillWidth: true
+                    appearance: root.appearance
+                }
             }
         }
         // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).

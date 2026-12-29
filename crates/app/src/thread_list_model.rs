@@ -1135,6 +1135,11 @@ impl qobject::ThreadListModel {
         if !self.sending_shown() || self.sending_threads.is_empty() {
             return rows;
         }
+        // The person can put a Thread in another chat while its send is still known.
+        let mut here: Vec<ThreadId> = self.sending_threads.keys().copied().collect();
+        if let Some(chat) = self.view.chat() {
+            crate::chat_book::keep_in(chat, &mut here);
+        }
         let s = service();
         let accounts: HashMap<AccountId, String> = s
             .accounts()
@@ -1145,7 +1150,7 @@ impl qobject::ThreadListModel {
             rows,
             &self.sending,
             &self.sending_threads,
-            |id| !self.hidden.contains_key(&id),
+            |id| here.contains(&id) && !self.hidden.contains_key(&id),
             |account| accounts.get(&account).cloned().unwrap_or_default(),
             |thread, store| {
                 let mut row = rows_of(s, thread);

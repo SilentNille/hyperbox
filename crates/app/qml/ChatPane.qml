@@ -18,6 +18,8 @@ Item {
     // Its account: { name, tone, address }.
     property var account: null
     property bool markAccount: false
+    // The names of its other accounts: a merged chat can have mail of more than one.
+    property var otherAccounts: []
     property var model: null
     // Another model drops the pool: Qt gives its rows the old rows' roles (ListPane).
     onModelChanged: {
@@ -75,7 +77,7 @@ Item {
     readonly property bool group: (chat?.people.length ?? 0) > 1
     // The chat can share its place with another one, or it has the mail of more than one address.
     property bool mergeable: false
-    readonly property bool merged: (chat?.keys?.length ?? 0) > 0
+    readonly property bool merged: (chat?.keys ?? []).filter(k => /^\d+\/p\//.test(k)).length > 1
     readonly property alias menu: menu
 
     // Settings › Appearance: rows in place of bubbles, all from the left, and less space.
@@ -207,7 +209,7 @@ Item {
                         style: Theme.text.caption
                         color: Theme.fgSubtle
                         elide: Text.ElideRight
-                        text: (root.account?.name ?? "") + " ·"
+                        text: [root.account?.name ?? ""].concat(root.otherAccounts).join(", ") + " ·"
                     }
                     // The address of a person shows in full: a name can be anyone's.
                     Label {
@@ -221,7 +223,7 @@ Item {
                         // An own name does not say who is in a group: the addresses do.
                         maximumLineCount: root.group ? 2 : 100
                         elide: root.group ? Text.ElideRight : Text.ElideNone
-                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) + (root.chat.title ? ": " + root.chat.people.map(p => p.email).join(", ") : "") : root.chat?.addresses?.map(w => w.email).join(", ")
+                        text: root.group ? qsTr("%1 people").arg(root.chat.people.length + 1) + (root.chat.title ? ": " + root.chat.people.map(p => p.email).join(", ") : "") : [...new Set(root.chat?.addresses?.map(w => w.email))].join(", ")
                             || (root.chat?.people[0]?.email ?? root.account?.address ?? "")
                     }
                 }
@@ -461,6 +463,8 @@ Item {
                     readonly property string subject: (model.subject ?? "").trim()
                     // The entry above is from another day, or there is none.
                     readonly property bool newDay: root.dayOf(root.dateAt(index + 1, root.changes)) !== root.dayOf(model.date ?? 0)
+                    // The people of a thread that the person put here from another chat.
+                    readonly property string elsewhere: (root.chat?.moved ?? []).find(m => m.thread === threadId)?.people.join(", ") ?? ""
                     function askMenu(x, y, keyboard) { root.menuRequested(model.threadId, bubble, x, y, keyboard) }
                     width: ListView.view.width
                     height: column.implicitHeight + (newDay ? day.lineHeight + 20 : 0)
@@ -512,7 +516,7 @@ Item {
                             ColumnLayout {
                                 id: message
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth)), root.widest)
+                                Layout.maximumWidth: root.flat ? root.widest : Math.min(Math.max(Math.ceil(meta.implicitWidth), Math.ceil(bubble.implicitWidth), movedNote.visible ? Math.ceil(movedNote.implicitWidth) : 0), root.widest)
                                 // A part of the row stays free, so the two sides show.
                                 Layout.leftMargin: entry.atRight ? root.sideRoom : 0
                                 Layout.rightMargin: entry.atRight ? 0 : root.sideRoom
@@ -546,6 +550,18 @@ Item {
                                         color: Theme.accentSolid
                                     }
                                 }
+                                // A reply goes to them, not to the people of this chat.
+                                Label {
+                                    id: movedNote
+                                    objectName: "chatMoved"
+                                    visible: entry.elsewhere !== ""
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: entry.atRight ? Text.AlignRight : Text.AlignLeft
+                                    style: Theme.text.caption
+                                    color: Theme.fgSubtle
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Moved here from the chat with %1").arg(entry.elsewhere)
+                                }
                                 T.AbstractButton {
                                     id: bubble
                                     objectName: "chatEntry"
@@ -565,7 +581,7 @@ Item {
                                     bottomInset: root.flat ? -root.entryMargin : 0
                                     implicitWidth: implicitContentWidth + leftPadding + rightPadding
                                     implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                                    Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", entry.subject,
+                                    Accessible.name: [entry.unread ? qsTr("Unread") : "", entry.own ? qsTr("You") : entry.model.openerFrom ?? "", movedNote.visible ? movedNote.text : "", entry.subject,
                                         entry.model.openerText ?? "", replyCount.visible ? replyCount.text : ""].filter(part => part !== "").join(", ")
                                     onClicked: {
                                         root.focusMessages(Qt.MouseFocusReason)

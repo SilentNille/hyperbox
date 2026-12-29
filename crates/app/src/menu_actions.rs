@@ -48,7 +48,7 @@ type Messages = Vec<(MessageMeta, MessageBody)>;
 /// chats have more of it.
 pub fn messages(store: &dyn Store, id: ThreadId, key: &str) -> Result<(Messages, bool)> {
     let mut messages = store.thread(id)?;
-    let only = chat_book::only(key, &messages);
+    let only = chat_book::only(key, id, &messages);
     if let Some(ids) = &only {
         messages.retain(|(m, _)| ids.contains(&m.id));
     }

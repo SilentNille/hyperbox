@@ -37,6 +37,7 @@ Item {
     readonly property var pane: shell?.chatPane ?? null
     readonly property string nora: "1/p/nora@customer.example.net"
     readonly property string ben: "1/p/ben@example.org"
+    readonly property string lina: "1/p/lina.haddad@example.com"
     property real thread: -1
     property real asked: 0
     // What the menu of the thread knows, by chat ("" is the whole thread).
@@ -197,6 +198,21 @@ Item {
             { what: "her chat", until: () => test.shows(test.nora), then: () => test.pane.threadOpened(0) },
             { what: "the reply is there", until: () => (test.shell.thread?.messages.length ?? 0) + test.shell.outgoing.length >= 3, then: () => {
                 test.check(!test.senders().includes("ben@example.org"), "still without him, got " + test.senders())
+                // Her part moves alone, and never to the chat of the other one.
+                test.shell.moveThread(test.shell.chat, test.thread, test.ben)
+                test.check(test.book.has(test.nora) && JSON.parse(test.book.unreadIn(test.ben)).length === 0, "each part has its chat")
+                test.shell.moveThread(test.shell.chat, test.thread, test.lina)
+                test.shell.openChat(test.lina)
+            } },
+            { what: "her part in another chat", until: () => test.shell.chat?.key === test.lina && test.shell.chatRowsIn && test.shell.threads.rowOf(test.thread) >= 0,
+              then: () => test.pane.threadOpened(test.shell.threads.rowOf(test.thread)) },
+            { what: "only hers", until: () => test.shell.currentThread === test.thread && test.senders().includes("nora@customer.example.net"), then: () => {
+                test.check(!test.senders().includes("ben@example.org") && !test.book.has(test.nora) && test.book.has(test.ben), "his part stays, got " + test.senders())
+            } },
+            ...test.answers("nora@customer.example.net", "Nora Quist"),
+            { what: "back", then: () => {
+                test.shell.moveThread(test.shell.chat, test.thread, "")
+                test.check(test.book.has(test.nora) && !test.book.holds(test.lina, test.thread), "it is in her chat again")
                 test.shell.chatMode = false
             } },
             { what: "Classic has the whole thread", until: () => !test.shell.chatsShown && test.shell.threads.rowOf(test.thread) >= 0,

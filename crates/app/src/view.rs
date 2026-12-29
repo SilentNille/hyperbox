@@ -138,8 +138,12 @@ fn folder_names<'a>(
 }
 
 /// [`Reader::chats`] of a thread.
-pub fn chat_parts(thread: &[(MessageMeta, MessageBody)], folders: &[Folder]) -> Vec<ChatPart> {
-    (crate::chat_book::split(thread).into_iter())
+pub fn chat_parts(
+    id: hyperbox_core::contract::model::ThreadId,
+    thread: &[(MessageMeta, MessageBody)],
+    folders: &[Folder],
+) -> Vec<ChatPart> {
+    (crate::chat_book::split(id, thread).into_iter())
         .map(|(key, ids)| {
             let theirs = || {
                 let metas = thread.iter().map(|(m, _)| m);
