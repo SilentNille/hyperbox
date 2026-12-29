@@ -38,3 +38,4 @@ The badge stays until each thread is opened or Mark all as read is used. That is
 
 Known limits:
 - Mail that an agent or another device marks as unread while its chat is open and in view is read again: Hyperbox cannot tell it from new mail.
+- Before the merge: the search speed test's code is the same as before T-027 (in the store only `chats.rs` changed), so its failures under load are not from this ticket. The full QML set is left for the final test.
