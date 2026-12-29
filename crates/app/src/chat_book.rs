@@ -884,6 +884,7 @@ mod tests {
             last: String::new(),
             keys: Vec::new(),
             addresses: Vec::new(),
+            moved: Vec::new(),
         }
     }
 
@@ -1015,10 +1016,68 @@ mod tests {
         accounts[0].id = AccountId(1);
         let mut merges = Merges::default();
         merges.join(&account_key(1, &accounts[0].address), "a@x", "b@x");
-        assert_eq!(groups(&merges, &accounts[..1]).len(), 1);
+        merges.move_thread(
+            &account_key(1, &accounts[0].address),
+            ThreadId(7),
+            "c@x",
+            Some("p/a@x"),
+        );
+        let applied = |accounts: &[Account]| {
+            let mut book = Book::default();
+            book.set_accounts([(AccountId(1), Vec::new())]);
+            let of = |id, from: &str| {
+                let from = Address {
+                    name: None,
+                    email: from.into(),
+                };
+                ChatThread {
+                    id: ThreadId(id),
+                    account: AccountId(1),
+                    date: id,
+                    unread: false,
+                    receipts: 0,
+                    automated: false,
+                    snippet: String::new(),
+                    last_from: from.clone(),
+                    from,
+                    recipients: Vec::new(),
+                    messages: Vec::new(),
+                }
+            };
+            book.replace(AccountId(1), vec![of(7, "c@x"), of(8, "b@x")]);
+            apply(&mut book, &merges, accounts);
+            ["a@x", "b@x", "c@x"].map(|email| {
+                let own = book.chats().iter().any(|c| c.key == format!("1/p/{email}"));
+                if own {
+                    book.threads(&format!("1/p/{email}")).len()
+                } else {
+                    0
+                }
+            })
+        };
+        assert_eq!(applied(&accounts[..1]), [2, 0, 0]);
         // The id of an account that went, on another one.
         accounts[0].address = "new@example.com".into();
-        assert!(groups(&merges, &accounts[..1]).is_empty());
+        assert_eq!(applied(&accounts[..1]), [0, 1, 1]);
+    }
+
+    #[test]
+    fn a_chat_of_two_accounts_is_in_the_list_of_each() {
+        let both = Chat {
+            keys: vec!["1/p/a@x".into(), "2/p/a@x".into()],
+            ..chat(1, Section::People, "Lina", 0)
+        };
+        for (account, total) in [(1, 1), (2, 1), (3, 0)] {
+            let json = list(
+                std::slice::from_ref(&both),
+                bare(),
+                Some(AccountId(account)),
+                "",
+                9,
+            );
+            let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(json["people"]["total"], total, "account {account}");
+        }
     }
 
     /// Both ways to read the chats give the same ones, on the demo's mail.
@@ -1095,7 +1154,7 @@ mod tests {
         book.set_accounts(
             (accounts.iter()).map(|a| (a.id, own_addresses(std::slice::from_ref(a)))),
         );
-        book.set_merges(groups(&merges(), &accounts));
+        apply(&mut book, &merges(), &accounts);
         for a in accounts {
             book.replace(a.id, read(s, a.id).await.unwrap());
         }
@@ -1232,8 +1291,7 @@ mod tests {
             let both = threads.len() + book().threads(&other.key).len();
             merges().join(&saved, "lina.haddad@example.com", &other.people[0].email);
             let known: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
-            let made = groups(&merges(), &known);
-            change().set_merges(made);
+            apply(&mut change(), &merges(), &known);
             current(s, "merge", |b| b.threads(lina).len() == both).await;
             s.engine.trash(first).await.unwrap();
             current(s, "delete in a merged chat", |b| {
@@ -1241,8 +1299,30 @@ mod tests {
             })
             .await;
             merges().separate(&saved, "lina.haddad@example.com");
-            change().set_merges(Vec::new());
+            apply(&mut change(), &merges(), &known);
             current(s, "separate", |b| b.threads(lina) == threads[1..]).await;
+
+            // A Thread in another chat stays there when its mail changes, and goes back.
+            let (moved, to) = (threads[1], other.key.split_once('/').unwrap().1);
+            merges().move_thread(&saved, moved, "lina.haddad@example.com", Some(to));
+            apply(&mut change(), &merges(), &known);
+            current(s, "move", |b| b.holds(&other.key, moved)).await;
+            let message = (s.engine)
+                .read(move |st| Ok(st.thread(moved)?[0].0.id))
+                .await
+                .unwrap();
+            let unread = FlagChanges {
+                seen: Some(false),
+                ..FlagChanges::default()
+            };
+            s.engine.set_flags(message, unread).await.unwrap();
+            current(s, "a change of a moved thread", |b| {
+                b.unread(&other.key).contains(&moved) && !b.holds(lina, moved)
+            })
+            .await;
+            merges().move_thread(&saved, moved, "lina.haddad@example.com", None);
+            apply(&mut change(), &merges(), &known);
+            current(s, "move back", |b| b.threads(lina) == threads[1..]).await;
 
             // An Account that goes takes its chats along; a new one with other mail comes.
             s.remove_account(ids[1]).await.unwrap();
