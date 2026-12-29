@@ -25,11 +25,15 @@ Work from top to bottom. The status is the folder a ticket is in, so it is not r
 | 16 | T-012 | Extra chat settings | P2 | Medium | M | T-008, T-010 | We do not know the friend's taste, so the main choices are settings. |
 | 17 | T-013 | Merge contacts | P2 | Medium | M | T-009 | Fixes grouping when one person has several addresses. |
 | 18 | T-014 | Calendar event from a chat | P2 | Medium | S | T-007 | The calendar exists; this joins it to the chat. |
-| 19 | T-019 | The Rust gate passes on this Mac | P1 | Medium | S | T-002 | Found while T-017 was checked. |
-| 20 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | A real fault in the app: a setting shows no value. Needs a decision of the owner. |
-| 21 | T-021 | Keyboard focus on macOS | P2 | Medium | M | T-018 | Tab skips buttons with the Mac's default setting. |
-| 22 | T-022 | Crash in software drawing | P2 | Low | S | T-018 | Only where the graphics do not start. |
-| 23 | T-023 | Settings choices follow a change from elsewhere | P2 | Low | S | T-004 | Found while T-004 was tested. |
-| 24 | T-024 | Three flaky QML tests | P2 | Low | S | T-018 | Found while T-004 was checked. |
-| 25 | T-025 | Flaky warning in tst_ChatList | P2 | Low | S | T-005 | Found while T-006 was checked. |
-| 26 | T-026 | A draft that another device sent can be sent again | P1 | High | M | T-008 | The people get the mail twice. In Classic too. |
+| 19 | T-027 | Mail of unrelated people never shares a chat | P0 | High | L | T-009, T-013 | Seen with real mail. Mail could go to the wrong person. |
+| 20 | T-028 | Opening a chat clears its unread badge | P1 | High | S | T-027 | The owner found the badge confusing. |
+| 21 | T-026 | A draft that another device sent can be sent again | P1 | High | M | T-008 | The people get the mail twice. In Classic too. |
+| 22 | T-020 | Qt's collector drops state of live controls | P1 | High | S | T-018 | A real fault in the app: a setting shows no value. Needs a decision of the owner. |
+| 23 | T-029 | Pin, rename and own sections | P1 | High | M | T-027 | Grouping matters most to the friend. |
+| 24 | T-030 | Advanced grouping | P2 | Medium | L | T-029 | Out of the way for everyone else. |
+| 25 | T-019 | The Rust gate passes on this Mac | P1 | Medium | S | T-002 | Found while T-017 was checked. |
+| 26 | T-021 | Keyboard focus on macOS | P2 | Medium | M | T-018 | Tab skips buttons with the Mac's default setting. |
+| 27 | T-022 | Crash in software drawing | P2 | Low | S | T-018 | Only where the graphics do not start. |
+| 28 | T-023 | Settings choices follow a change from elsewhere | P2 | Low | S | T-004 | Found while T-004 was tested. |
+| 29 | T-024 | Three flaky QML tests | P2 | Low | S | T-018 | Found while T-004 was checked. |
+| 30 | T-025 | Flaky warning in tst_ChatList | P2 | Low | S | T-005 | Found while T-006 was checked. |
