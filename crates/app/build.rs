@@ -75,6 +75,7 @@ fn main() {
                     "qml/CalendarEventEditor.qml",
                     "qml/CalendarEventAction.qml",
                     "qml/CalendarEventMenu.qml",
+                    "qml/ChatArrange.qml",
                     "qml/ChatBox.qml",
                     "qml/ChatDrafts.qml",
                     "qml/ChatList.qml",

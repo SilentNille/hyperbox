@@ -2,8 +2,10 @@
 //! [`Book`], read off the GUI thread; after that it reads only the Threads that changed. Nothing
 //! is read before the first `ChatBook` is made, so Classic does not pay for it.
 //!
-//! `json`: `{ people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with at most
-//! `limit` chats, newest first (`hyperbox_core::chats::Chat`, with [`closed`]).
+//! `json`: `{ pinned, own, people, groups, automated }`, each `{ total, unread, chats: [Chat] }` with
+//! at most `limit` chats, newest first (`hyperbox_core::chats::Chat`, with [`closed`] and what the
+//! person chose for it). `own` is a list of these, with the `id`, `name` and `closed` of the
+//! section. A chat is in one of them only.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -70,12 +72,28 @@ pub mod qobject {
         /// The settings' text with the merged chat `key` taken apart.
         #[qinvokable]
         fn separated(self: &ChatBook, key: &QString) -> QString;
+
+        /// The person's pins, names and sections, as the settings have them
+        /// (`hyperbox_core::arrange`). A book without them has the chats by kind.
+        #[qinvokable]
+        #[cxx_name = "setArrangement"]
+        fn set_arrangement(self: Pin<&mut ChatBook>, text: &QString);
+
+        /// The settings' text after a change (`hyperbox_core::arrange::Change` as JSON) of the chat
+        /// `key`, or of a section.
+        #[qinvokable]
+        fn arranged(self: &ChatBook, key: &QString, change: &QString) -> QString;
+
+        /// The person pinned the chat or put it in a section.
+        #[qinvokable]
+        fn placed(self: &ChatBook, key: &QString) -> bool;
     }
 
     impl cxx_qt::Initialize for ChatBook {}
     impl cxx_qt::Threading for ChatBook {}
 }
 
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
@@ -83,6 +101,7 @@ use std::sync::{
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
+use hyperbox_core::arrange::{Arrangement, Choice};
 use hyperbox_core::chats::{Book, Chat, ChatMessage, ChatThread, Opener, Section};
 use hyperbox_core::contract::Result;
 use hyperbox_core::contract::model::{
@@ -165,11 +184,26 @@ fn one_person(key: &str) -> Option<(AccountId, &str)> {
     (!email.is_empty() && !email.contains(',')).then_some((account, email))
 }
 
+/// The account of the key of any chat.
+fn account_of(key: &str) -> Option<AccountId> {
+    key.split_once('/')?.0.parse().ok().map(AccountId)
+}
+
 /// The key of the account in the settings.
 fn saved_key(account: AccountId) -> Option<String> {
     let accounts = service().watch_accounts();
     let address = accounts.borrow().get(&account)?.address.clone();
     Some(account_key(account.0, &address))
+}
+
+/// What the person chose for a chat, by the keys of the chats in it.
+fn choice(arrangement: &Arrangement, account: &str, keys: &[&str]) -> Choice {
+    arrangement.of(account, &keys.iter().map(|k| short(k)).collect::<Vec<_>>())
+}
+
+/// The key of a chat as the settings have it: without the account's id, which is in their own key.
+fn short(key: &str) -> &str {
+    key.split_once('/').map_or(key, |(_, rest)| rest)
 }
 
 /// The Threads of the chat `key`, newest first.
@@ -433,8 +467,10 @@ pub(crate) async fn openers(s: &Service, key: &str, ids: Vec<ThreadId>) -> Resul
 }
 
 /// A chat that `filter` (lower case) finds: a part of a name or an address.
-fn matches(chat: &Chat, filter: &str) -> bool {
+fn matches(shown: &Shown, filter: &str) -> bool {
+    let chat = shown.chat;
     filter.is_empty()
+        || shown.title.to_lowercase().contains(filter)
         || (chat.people.iter())
             .chain(chat.addresses.iter().map(|w| &w.person))
             .any(|p| {
@@ -460,39 +496,82 @@ struct Shown<'a> {
     #[serde(flatten)]
     chat: &'a Chat,
     closed: &'static str,
+    /// The person's own name for the chat; empty without one.
+    title: String,
+    pinned: bool,
+    /// The person's own section; 0 for none.
+    place: u32,
 }
 
-impl<'a> From<&'a Chat> for Shown<'a> {
-    fn from(chat: &'a Chat) -> Self {
-        let closed = closed(chat);
-        Self { chat, closed }
+/// The person's choices, and the key of each account in the settings.
+type Arranged<'a> = (&'a Arrangement, &'a HashMap<AccountId, String>);
+
+impl<'a> Shown<'a> {
+    fn new(chat: &'a Chat, (arrangement, accounts): Arranged) -> Self {
+        let keys: Vec<&str> = if chat.keys.is_empty() {
+            vec![&chat.key]
+        } else {
+            chat.keys.iter().map(String::as_str).collect()
+        };
+        let chosen = accounts.get(&chat.account);
+        let chosen = chosen.map_or_else(Choice::default, |a| choice(arrangement, a, &keys));
+        Self {
+            chat,
+            closed: closed(chat),
+            title: chosen.name,
+            pinned: chosen.pinned,
+            place: chosen.section,
+        }
     }
 }
 
 /// `json` for the chats of `account` (all without one).
-fn list(chats: &[Chat], account: Option<AccountId>, filter: &str, limit: usize) -> String {
+fn list(
+    chats: &[Chat],
+    arranged: Arranged,
+    account: Option<AccountId>,
+    filter: &str,
+    limit: usize,
+) -> String {
     let filter = filter.trim().to_lowercase();
-    let section = |section: Section| {
-        let found: Vec<&Chat> = chats
-            .iter()
-            .filter(|c| {
-                c.section == section
-                    && account.is_none_or(|a| a == c.account)
-                    && matches(c, &filter)
-            })
-            .collect();
+    let chats: Vec<Shown> = (chats.iter())
+        .filter(|c| account.is_none_or(|a| a == c.account))
+        .map(|c| Shown::new(c, arranged))
+        .filter(|c| matches(c, &filter))
+        .collect();
+    let part = |has: &dyn Fn(&Shown) -> bool| {
+        let found: Vec<&Shown> = chats.iter().filter(|c| has(c)).collect();
         json!({
             "total": found.len(),
-            "unread": found.iter().map(|c| c.unread).sum::<u32>(),
-            "chats": found.iter().take(limit).map(|c| Shown::from(*c)).collect::<Vec<_>>(),
+            "unread": found.iter().map(|c| c.chat.unread).sum::<u32>(),
+            "chats": found.iter().take(limit).collect::<Vec<_>>(),
         })
     };
+    let kind = |s: Section| part(&|c| !c.pinned && c.place == 0 && c.chat.section == s);
+    let own = arranged.0.sections().iter().map(|own| {
+        let mut made = part(&|c| !c.pinned && c.place == own.id);
+        made["id"] = json!(own.id);
+        made["name"] = json!(own.name);
+        made["closed"] = json!(own.closed);
+        made
+    });
     json!({
-        "people": section(Section::People),
-        "groups": section(Section::Groups),
-        "automated": section(Section::Automated),
+        "pinned": part(&|c| c.pinned),
+        "own": own.collect::<Vec<_>>(),
+        "people": kind(Section::People),
+        "groups": kind(Section::Groups),
+        "automated": kind(Section::Automated),
     })
     .to_string()
+}
+
+/// The key of each account in the settings.
+fn saved_keys() -> HashMap<AccountId, String> {
+    let accounts = service().watch_accounts();
+    let accounts = accounts.borrow();
+    (accounts.values())
+        .map(|a| (a.id, account_key(a.id.0, &a.address)))
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -501,6 +580,7 @@ struct View {
     filter: String,
     limit: usize,
     current: String,
+    arrangement: Arrangement,
 }
 
 pub struct ChatBookRust {
@@ -514,7 +594,9 @@ pub struct ChatBookRust {
 impl Default for ChatBookRust {
     fn default() -> Self {
         Self {
-            json: QString::from(list(&[], None, "", 0).as_str()),
+            json: QString::from(
+                list(&[], (&Arrangement::default(), &HashMap::new()), None, "", 0).as_str(),
+            ),
             loading: true,
             error: QString::default(),
             current_json: QString::default(),
@@ -541,9 +623,11 @@ impl cxx_qt::Initialize for qobject::ChatBook {
                     let chats = last.unwrap_or_else(|| Arc::new(book().chats()));
                     let key = book().resolve(&shown.current).to_owned();
                     let current = chats.iter().find(|c| c.key == key);
-                    let current =
-                        current.map_or_else(String::new, |c| json!(Shown::from(c)).to_string());
-                    let json = list(&chats, shown.account, &shown.filter, shown.limit);
+                    let accounts = saved_keys();
+                    let arranged = (&shown.arrangement, &accounts);
+                    let current = current
+                        .map_or_else(String::new, |c| json!(Shown::new(c, arranged)).to_string());
+                    let json = list(&chats, arranged, shown.account, &shown.filter, shown.limit);
                     (chats, json, current)
                 });
                 let Ok((made, json, current)) = made.await else {
@@ -666,6 +750,41 @@ impl qobject::ChatBook {
         }
         QString::from(merges.to_text().as_str())
     }
+
+    fn set_arrangement(self: Pin<&mut Self>, text: &QString) {
+        let arrangement = Arrangement::parse(&text.to_string());
+        self.view.send_if_modified(|v| {
+            let new = v.arrangement != arrangement;
+            v.arrangement = arrangement;
+            new
+        });
+    }
+
+    fn arranged(&self, key: &QString, change: &QString) -> QString {
+        let mut arrangement = self.view.borrow().arrangement.clone();
+        let key = key.to_string();
+        let book = book();
+        let keys: Vec<&str> = book.keys_of(&key).into_iter().map(short).collect();
+        let account = account_of(&key).and_then(saved_key);
+        match serde_json::from_str(&change.to_string()) {
+            Ok(change) => arrangement.change(account.as_deref().map(|a| (a, &keys[..])), change),
+            Err(e) => log::warn!("a change of the chats was not read: {e}"),
+        }
+        QString::from(arrangement.to_text().as_str())
+    }
+
+    fn placed(&self, key: &QString) -> bool {
+        let key = key.to_string();
+        let Some(account) = account_of(&key).and_then(saved_key) else {
+            return false;
+        };
+        let found = choice(
+            &self.view.borrow().arrangement,
+            &account,
+            &book().keys_of(&key),
+        );
+        found.pinned || found.section > 0
+    }
 }
 
 /// Changes after each read of the book.
@@ -713,7 +832,7 @@ mod tests {
             chat(1, Section::Automated, "Shop", 4),
         ];
         let made = |account, filter, limit| -> serde_json::Value {
-            serde_json::from_str(&list(&chats, account, filter, limit)).unwrap()
+            serde_json::from_str(&list(&chats, bare(), account, filter, limit)).unwrap()
         };
         let all = made(None, "", 2);
         assert_eq!(all["people"]["total"], 3);
@@ -725,6 +844,73 @@ mod tests {
         assert_eq!(lina["people"]["total"], 1);
         assert_eq!(lina["people"]["chats"][0]["account"], 1);
         assert_eq!(lina["automated"]["total"], 0);
+    }
+
+    /// No choice of the person.
+    fn bare() -> Arranged<'static> {
+        static NONE: OnceLock<(Arrangement, HashMap<AccountId, String>)> = OnceLock::new();
+        let (arrangement, accounts) = NONE.get_or_init(Default::default);
+        (arrangement, accounts)
+    }
+
+    #[test]
+    fn a_chat_is_in_the_place_the_person_gave_it_and_only_there() {
+        let mut chats = [
+            chat(1, Section::People, "Lina", 2),
+            chat(1, Section::Groups, "Omar", 1),
+            chat(2, Section::People, "Lina", 0),
+            chat(1, Section::Automated, "Shop", 4),
+        ];
+        // Lina's chat has a second address merged in, and the choices are for that one.
+        chats[0].keys = vec!["1/lina@example.com".into(), "1/lina@home.example".into()];
+        let accounts = HashMap::from([
+            (AccountId(1), "one".to_owned()),
+            (AccountId(2), "two".to_owned()),
+        ]);
+        let mut arrangement = Arrangement::default();
+        let mut change = |key: &str, change: &str| {
+            let change = serde_json::from_str(change).unwrap();
+            arrangement.change(Some(("one", &[key])), change);
+        };
+        change("lina@home.example", r#"{"name":"Sister"}"#);
+        change("lina@home.example", r#"{"pin":true}"#);
+        change("omar@example.com", r#"{"add":"Work"}"#);
+        change("shop@example.com", r#"{"add":"Work"}"#);
+        // The mail of this one is gone.
+        change("gone@example.com", r#"{"add":"Old"}"#);
+        let made = |account, filter| -> serde_json::Value {
+            let list = list(&chats, (&arrangement, &accounts), account, filter, 9);
+            serde_json::from_str(&list).unwrap()
+        };
+        let all = made(None, "");
+        assert_eq!(all["pinned"]["chats"][0]["title"], "Sister");
+        assert_eq!(
+            all["pinned"]["chats"][0]["people"][0]["email"],
+            "lina@example.com"
+        );
+        assert_eq!(all["pinned"]["unread"], 2);
+        assert_eq!(all["own"][0]["name"], "Work");
+        assert_eq!(
+            (&all["own"][0]["total"], &all["own"][0]["unread"]),
+            (&json!(2), &json!(5))
+        );
+        assert_eq!(
+            (&all["own"][1]["name"], &all["own"][1]["total"]),
+            (&json!("Old"), &json!(0))
+        );
+        assert_eq!(all["people"]["total"], 1, "the other account's Lina");
+        assert_eq!(all["people"]["chats"][0]["account"], 2);
+        assert_eq!(
+            (&all["groups"]["total"], &all["automated"]["total"]),
+            (&json!(0), &json!(0))
+        );
+        assert_eq!(made(None, "SIST")["pinned"]["total"], 1, "by its own name");
+        assert_eq!(
+            made(None, "lina@")["pinned"]["total"],
+            1,
+            "and by its address"
+        );
+        assert_eq!(made(Some(AccountId(2)), "")["pinned"]["total"], 0);
     }
 
     #[test]
@@ -746,7 +932,8 @@ mod tests {
         let mixed = to(&["noreply@shop.example.com", "lina@example.com"]);
         assert_eq!(closed(&mixed), "");
         let json: serde_json::Value =
-            serde_json::from_str(&list(&[to(&["noreply@example.com"])], None, "", 9)).unwrap();
+            serde_json::from_str(&list(&[to(&["noreply@example.com"])], bare(), None, "", 9))
+                .unwrap();
         assert_eq!(json["automated"]["chats"][0]["closed"], "noReply");
         assert_eq!(
             json["automated"]["chats"][0]["to"][0]["email"],

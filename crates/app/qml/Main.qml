@@ -168,6 +168,8 @@ Window {
         property string chatEnter: "line"
         // The chats that the person merged: hyperbox_core::merges reads and writes it.
         property string chatMerges: "{}"
+        // Their pins, names and sections: hyperbox_core::arrange does.
+        property string chatArrangement: "{}"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -1030,6 +1032,8 @@ Window {
                 chatEnterSends: appearanceSettings.chatEnter === "send"
                 chatMerges: appearanceSettings.chatMerges
                 onChatMergesRequested: merges => appearanceSettings.chatMerges = merges
+                chatArrangement: appearanceSettings.chatArrangement
+                onChatArrangementRequested: arrangement => appearanceSettings.chatArrangement = arrangement
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle

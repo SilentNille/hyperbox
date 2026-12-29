@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use hyperbox_core::arrange::Arrangement;
 use hyperbox_core::contract::model::{Account, AccountId};
 use hyperbox_mcp::settings::account_key;
 use serde_json::{Map, Value, json};
@@ -35,6 +36,8 @@ pub enum Kind {
     Scopes,
     /// `{"<account>/<mailbox>/<folder>": {group, only}}` as JSON text.
     Views,
+    /// The pins, names and sections of the chats (`hyperbox_core::arrange`).
+    Chats,
 }
 
 use Kind::*;
@@ -70,6 +73,7 @@ pub const KEYS: &[(&str, Kind)] = &[
     ("appearance/chatAutomated", Bool),
     ("appearance/chatRead", Choice(&["open", "message"])),
     ("appearance/chatEnter", Choice(&["line", "send"])),
+    ("appearance/chatArrangement", Chats),
     ("appearance/readingPane", Choice(&["right", "bottom"])),
     ("appearance/density", Choice(&["compact", "comfortable"])),
     ("appearance/accountStyle", Choice(&["bar", "dot", "icon"])),
@@ -238,6 +242,7 @@ fn valid(kind: Kind, value: &Value) -> Option<Value> {
             map.retain(|_, v| v["group"].is_string() && v["only"].is_array());
             Some(json!(Value::Object(map).to_string()))
         }
+        Chats => Some(json!(Arrangement::parse(text(value)?).to_text())),
     }
 }
 
@@ -274,6 +279,7 @@ pub fn merged(
                 Senders => join_words(old.as_ref(), &new),
                 Scopes => join_objects(old.as_ref(), &new, |key| scope_key(key, remap, accounts)),
                 Views => join_objects(old.as_ref(), &new, |key| view_key(key, remap)),
+                Chats => join_chats(old.as_ref(), &new, |key| scope_key(key, remap, accounts)),
                 Domains => join_domains(old.as_ref(), &new),
                 Theme => theme(&new, themes)?,
                 Text if name == "keyboard/preset" && new == json!("") => return None,
@@ -358,6 +364,14 @@ fn join_objects(old: Option<&Value>, new: &Value, key: impl Fn(&str) -> Option<S
         }
     }
     json!(Value::Object(all).to_string())
+}
+
+/// The choices for the chats here, and the ones of the file for the other chats.
+fn join_chats(old: Option<&Value>, new: &Value, key: impl Fn(&str) -> Option<String>) -> Value {
+    let read = |v: &Value| Arrangement::parse(v.as_str().unwrap_or_default());
+    let mut all = old.map(read).unwrap_or_default();
+    all.join(&read(new), key);
+    json!(all.to_text())
 }
 
 /// `[id, "address"]` of the file as the key of that account here.
@@ -501,6 +515,23 @@ mod tests {
         let keys: Vec<_> = made.keys().collect();
         assert_eq!(keys.len(), 2);
         assert!(made.contains_key("7/folder/Travel/2026") && made.contains_key("-1/inbox/"));
+    }
+
+    #[test]
+    fn the_order_of_the_chats_goes_to_the_account_here() {
+        let chats = |account: &str, name: &str| {
+            json!({"sections": [{"id": 1, "name": "Family", "closed": false}],
+                   "chats": {account: {"p/lina@example.com": {"name": name, "section": 1}}}})
+        };
+        let name = "appearance/chatArrangement";
+        let file = json!(chats("[3,\"ana@example.com\"]", "Sister").to_string());
+        let made = join(name, json!("{}"), file.clone()).unwrap();
+        let made = Arrangement::parse(made.as_str().unwrap());
+        let key = account_key(7, "ana@example.com");
+        let want = Arrangement::parse(&chats(&key, "Sister").to_string());
+        assert_eq!(made, want);
+        let own = json!(Arrangement::parse(&chats(&key, "Mia").to_string()).to_text());
+        assert_eq!(join(name, own, file), None, "the name here stays");
     }
 
     #[test]
