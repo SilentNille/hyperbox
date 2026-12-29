@@ -135,6 +135,40 @@ Item {
                 test.window.requestActivate()
             } },
             { what: "its chats", until: () => test.window.active && test.placeOf(test.asPerson) === "People" && test.placeOf(test.lina) === "People", then: () => {} },
+
+            // Everyone from a domain, but not who was put somewhere by hand.
+            { what: "the menu for a rule", until: () => test.closed() || test.window.active, then: () => {
+                test.shell.chatTools = true
+                test.askByKeys(r => r.chat === test.lina)
+            } },
+            { what: "a rule", until: () => test.arrange.chatMenu.opened, then: () => test.choose(test.arrange.chatMenu, "Everyone from example.com…") },
+            { what: "the sections", until: () => test.arrange.picker.opened, then: () => {
+                test.check(test.arrange.picker.items.find(i => i.label === "No section")?.current, "no rule yet")
+                test.type("Work")
+                test.key(Qt.Key_Return)
+            } },
+            { what: "everyone is there", until: () => test.closed() && test.placeOf(test.lina) === "Work", then: () => {
+                const work = test.chats.sections.own[0].chats
+                test.check(work.length > 1 && work.every(c => c.people.every(p => p.email.endsWith("@example.com"))), "everyone from there, got " + work.map(c => c.key))
+                test.askByKeys(r => r.chat === test.lina)
+            } },
+            { what: "her menu again", until: () => test.arrange.chatMenu.opened, then: () => test.choose(test.arrange.chatMenu, "Move to section…") },
+            { what: "by hand", until: () => test.arrange.picker.opened, then: () => {
+                test.check(test.arrange.picker.items.find(i => i.label === "Work")?.current, "she is in Work")
+                test.type("People")
+                test.key(Qt.Key_Return)
+            } },
+            { what: "the hand wins", until: () => test.closed() && test.placeOf(test.lina) === "People", then: () => {
+                test.check(test.chats.sections.own[0].total > 0, "the others stay")
+                test.askByKeys(r => r.chat === test.lina)
+            } },
+            { what: "her menu for the rule", until: () => test.arrange.chatMenu.opened, then: () => test.choose(test.arrange.chatMenu, "Everyone from example.com…") },
+            { what: "the end of the rule", until: () => test.arrange.picker.opened, then: () => {
+                test.check(test.arrange.picker.items.find(i => i.label === "Work")?.current, "the rule is known")
+                test.type("No sec")
+                test.key(Qt.Key_Return)
+            } },
+            { what: "Work is empty", until: () => test.closed() && test.chats.sections.own[0].total === 0, then: () => {} },
             { what: "the end", then: () => {
                 for (const name of ["mailView", "chatAutomated", "chatTools", "chatArrangement", "chatMerges"]) look.setValue(name, undefined)
             } },
