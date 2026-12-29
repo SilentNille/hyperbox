@@ -54,6 +54,17 @@ impl Merges {
         }
     }
 
+    /// Adds what another computer has. `here` gives an account of it the key of that account on
+    /// this one.
+    pub fn add(&mut self, other: &Self, here: impl Fn(&str) -> Option<String>) {
+        for (account, sets) in &other.0 {
+            if let Some(account) = here(account) {
+                let old = self.0.entry(account).or_default();
+                *old = unite(old.drain(..).chain(sets.iter().cloned()));
+            }
+        }
+    }
+
     /// Takes the merge that holds the address apart: each of its addresses is alone again.
     pub fn separate(&mut self, account: &str, email: &str) {
         let email = plain(email);
