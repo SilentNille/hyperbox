@@ -53,3 +53,8 @@ Known limits:
 - An own address that the account does not know as its alias counts as another person, and can still tie two people together.
 - A person who answers from an address that no mail of the thread has gets a chat of their own until the two are merged.
 - For a thread that two chats share: a send's status shows on the entry in both chats while it leaves; a notification opens the chat with the newest message; a "No reply yet" reminder of the thread stays after an archive or a delete from one chat; Folders, a search and Classic show the whole thread, as before.
+
+Before the merge:
+- **Full QML run**: 390 tests. Failed as before: the quarantined `ComposeCcBcc`, `SettingsSending`, `ThreadFold`. Failed once and passed alone: `tst_ReaderWindow` (T-024) and `tst_ChatList` (its known warning, T-025).
+- **Classic compare**: dark and light byte-equal with the baseline. The capture of dark needed several tries: it timed out ("the layout never settled") or opened a wider window. The reason was not looked for.
+- **Open**: the owner's own case is not confirmed as this fault.
