@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hyperbox_core::chats::ChatThread;
+use hyperbox_core::chats::{Book, ChatThread};
 use hyperbox_core::contract::query::Term;
 
 use super::*;
@@ -286,4 +286,44 @@ fn reading_the_changed_threads_gives_what_a_full_read_gives() {
     ];
     f.store.set_folders(account, &bin).unwrap();
     assert_eq!(check(&f.store, "a folder is Trash now", false), 1);
+}
+
+/// Two people who have nothing to do with each other: a header, or the provider, says that the mail
+/// of the second one answers the first one's.
+#[test]
+fn unrelated_people_that_a_header_joins_have_a_chat_each() {
+    for provider in [false, true] {
+        let mut f = fixture();
+        let thread = provider.then(|| "t1".to_owned());
+        f.add(&MessageMeta {
+            provider_thread: thread.clone(),
+            ..in_folder(f.account, "friend", f.inbox)
+        });
+        let customer = person("Customer", "customer@example.net");
+        f.add(&MessageMeta {
+            from: customer.clone(),
+            date: 2_000,
+            folders: vec![f.inbox],
+            provider_thread: thread,
+            ..if provider {
+                message(f.account, "customer")
+            } else {
+                reply(f.account, "customer", "friend")
+            }
+        });
+        assert_eq!(f.thread_count(), 1, "the store has them in one thread");
+        let threads = f.store.chat_threads(f.account).unwrap();
+        assert_eq!(
+            threads,
+            by_contract(&f.store, f.account, &[]),
+            "the demo's way"
+        );
+        let mut book = Book::default();
+        book.set_accounts([(f.account, vec!["me1@example.com".into()])]);
+        book.replace(f.account, threads);
+        let people: Vec<Vec<String>> = (book.chats().iter())
+            .map(|c| c.to.iter().map(|p| p.email.clone()).collect())
+            .collect();
+        assert_eq!(people, [["customer@example.net"], ["sam@example.org"]]);
+    }
 }

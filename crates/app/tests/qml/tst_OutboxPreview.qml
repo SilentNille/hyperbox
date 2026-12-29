@@ -296,7 +296,7 @@ Item {
                   test.starredBefore = test.starred(outgoing)
                   outgoing.hold = true
                   test.holdStart = Date.now()
-                  MailService.setStarred(test.thread, !test.starredBefore)
+                  MailService.setStarred(test.thread, !test.starredBefore, "")
               } },
             { what: "a held read shows at its cap, the hold still on", until: () => test.starred(outgoing) !== test.starredBefore,
               then: () => {
@@ -307,7 +307,7 @@ Item {
                   outgoing.hold = false
                   outgoing.hold = true
                   test.secondHold = Date.now()
-                  MailService.setStarred(test.thread, test.starredBefore)
+                  MailService.setStarred(test.thread, test.starredBefore, "")
               } },
             { what: "the store has the next change", until: () => test.starred(probe) === test.starredBefore,
               then: () => test.probeSaw = Date.now() },

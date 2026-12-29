@@ -47,7 +47,7 @@ Window {
 
     // Whether the thread can still go to Spam.
     property bool canMarkSpam: false
-    Component.onCompleted: MailService.requestThreadMenu(threadId)
+    Component.onCompleted: MailService.requestThreadMenu(threadId, "")
     Connections {
         target: MailService
         function onThreadMenuReady(id, json) {

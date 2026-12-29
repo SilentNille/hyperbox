@@ -71,7 +71,7 @@ Item {
                   reader.open(test.other)
               } },
             { what: "the other thread shows", until: () => reader.shown === test.other,
-              then: () => MailService.setStarred(test.receipt, !test.starred) },
+              then: () => MailService.setStarred(test.receipt, !test.starred, "") },
             { what: "the observer sees the flag change", until: () => JSON.parse(observer.json).messages[0].starred !== test.starred,
               then: () => {
                   reader.open(test.receipt)

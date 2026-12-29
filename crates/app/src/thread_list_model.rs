@@ -504,12 +504,22 @@ impl View {
         store: &dyn Store,
         query: &Query,
     ) -> hyperbox_core::contract::Result<Vec<ThreadRow>> {
-        let ids = self
-            .chat()
-            .map(crate::chat_book::threads)
-            .unwrap_or_default();
-        let mut rows = chat_rows(store, query, &ids)?;
-        crate::chat_book::leave_out_receipts(&mut rows);
+        let key = self.chat().unwrap_or_default();
+        let mut rows = chat_rows(store, query, &crate::chat_book::threads(key))?;
+        crate::chat_book::fit(store, key, &mut rows)?;
+        Ok(rows)
+    }
+
+    /// These Threads' rows, as this view shows them.
+    fn rows_of(
+        &self,
+        store: &dyn Store,
+        ids: &[ThreadId],
+    ) -> hyperbox_core::contract::Result<Vec<ThreadRow>> {
+        let mut rows = store.thread_rows(ids)?;
+        if let Some(key) = self.chat() {
+            crate::chat_book::fit(store, key, &mut rows)?;
+        }
         Ok(rows)
     }
 
@@ -838,7 +848,6 @@ impl qobject::ThreadListModel {
                 Vec::new()
             };
         let sending = self.sending_ids();
-        let in_chat = view.chat().is_some();
         let number = self.started + 1;
         self.as_mut().rust_mut().started = number;
         let qt = self.qt_thread();
@@ -850,6 +859,7 @@ impl qobject::ThreadListModel {
             };
             let pinned = pinned(s, &view).await;
             let pinned_ids: HashSet<ThreadId> = pinned.keys().copied().collect();
+            let key = view.chat().map(str::to_owned);
             let read = s
                 .list_read(move |store| {
                     let folders = view.folders(store)?;
@@ -889,7 +899,7 @@ impl qobject::ThreadListModel {
                         // The Threads of fired reminders are on top; one the store's Inbox
                         // does not hold counts as a kept row.
                         let ids: Vec<ThreadId> = pinned.keys().copied().collect();
-                        let rows = if ids.is_empty() { Vec::new() } else { store.thread_rows(&ids)? };
+                        let rows = if ids.is_empty() { Vec::new() } else { view.rows_of(store, &ids)? };
                         let mut total = matches;
                         for row in rows.iter().filter(|r| !threads.iter().any(|t| t.id == r.id)) {
                             total.threads += 1;
@@ -910,7 +920,7 @@ impl qobject::ThreadListModel {
                         let matching: HashSet<ThreadId> =
                             store.matching_thread_ids(&query, &still)?.into_iter().collect();
                         kept = still.iter().copied().filter(|id| !matching.contains(id)).collect();
-                        display::merge_kept(&mut threads, store.thread_rows(&still)?);
+                        display::merge_kept(&mut threads, view.rows_of(store, &still)?);
                     }
                     let sending = read_sending(store, &query, &sending, &threads, &pinned)?;
                     Ok((threads, total, matches, kept, folders, None, sending))
@@ -922,7 +932,9 @@ impl qobject::ThreadListModel {
                     for row in &mut rows {
                         row.no_reply = pinned_ids.contains(&row.thread.id);
                     }
-                    if in_chat && let Err(e) = rows::add_openers(s, &mut rows).await {
+                    if let Some(key) = &key
+                        && let Err(e) = rows::add_openers(s, key, &mut rows).await
+                    {
                         log::warn!("the first messages of a chat did not load: {e}");
                     }
                     let loaded = Loaded {
@@ -1376,9 +1388,10 @@ impl qobject::ThreadListModel {
     }
 
     fn archive(self: Pin<&mut Self>, thread: f64) {
-        if self.view.chat().is_some() {
+        if let Some(key) = self.view.chat().map(str::to_owned) {
             return self.act_in_place(thread, |s, id| async move {
-                crate::commands::archive(&s.engine, id).await.map(drop)
+                let part = crate::chat_book::part(s, id, key).await?;
+                crate::commands::archive(&s.engine, part).await.map(drop)
             });
         }
         self.act(thread, |s, id| async move {
@@ -1391,8 +1404,10 @@ impl qobject::ThreadListModel {
             return;
         }
         let done = service().trashed.start(ThreadId(thread as i64));
+        let key = self.view.chat().unwrap_or_default().to_owned();
         self.act(thread, |s, id| async move {
-            let _ = done.send(crate::commands::trash(&s.engine, id).await?);
+            let part = crate::chat_book::part(s, id, key).await?;
+            let _ = done.send(crate::commands::trash(&s.engine, part).await?);
             Ok(())
         });
     }
@@ -1401,9 +1416,11 @@ impl qobject::ThreadListModel {
         let target = FolderId(destination as i64);
         // Choosing the source again must never remove it.
         let remove = (source > 0.0 && source != destination).then_some(FolderId(source as i64));
-        if self.view.chat().is_some() {
+        if let Some(key) = self.view.chat().map(str::to_owned) {
             return self.act_in_place(thread, move |s, id| async move {
-                crate::commands::move_to(&s.engine, id, vec![target], remove.into_iter().collect())
+                let part = crate::chat_book::part(s, id, key).await?;
+                let remove = remove.into_iter().collect();
+                crate::commands::move_to(&s.engine, part, vec![target], remove)
                     .await
                     .map(drop)
             });

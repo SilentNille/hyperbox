@@ -66,7 +66,7 @@ Item {
         if (copy) {
             claimed[copy.thread] = true
             if (here && inbox.rowOf(copy.thread) >= 0) return true
-            const at = book?.chatOf(copy.thread) ?? ""
+            const at = book?.holds(home(m), copy.thread) ? home(m) : book?.chatOf(copy.thread) ?? ""
             // It was there and is deleted.
             if (at === "") return m.arrived
             m.arrived = true

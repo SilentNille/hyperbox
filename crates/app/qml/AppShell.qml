@@ -302,7 +302,36 @@ AppFrame {
     // The thread the reader shows. While the current thread loads, the reader shows nothing,
     // never a thread that is no longer current (triage.md T1).
     readonly property real threadShown: reader.shown
-    readonly property var thread: reader.json.length > 0 && reader.shown === currentThread ? JSON.parse(reader.json) : null
+    readonly property var wholeThread: reader.json.length > 0 && reader.shown === currentThread ? JSON.parse(reader.json) : null
+    // The chat that the thread shows in, for the reader and for each action on the thread; empty in
+    // Classic, in Folders and in a search. A chat has only its own people's messages of a thread
+    // that unrelated people share: no reply, archive or delete may reach the others.
+    readonly property string partKey: chatsShown && !inbox.searching ? chatKey : ""
+    readonly property var thread: {
+        const parts = partKey !== "" ? wholeThread?.chats ?? [] : []
+        if (!parts.length) return wholeThread
+        const mine = parts.find(p => chatNow(p.key) === chatNow(partKey))
+        return !mine ? null : Object.assign({}, wholeThread, { subject: mine.subject, folders: mine.folders,
+            messages: wholeThread.messages.filter(m => mine.messages.includes(m.id)) })
+    }
+    // The replies on their way in it, as the stack's items.
+    readonly property var outgoing: {
+        const all = compose.sends.outgoingFor(threadShown)
+        if (partKey === "" || !wholeThread?.chats) return all
+        const ids = allMessages.map(m => m.id)
+        return all.filter(o => {
+            const mine = ids.includes(o.replyTo) || ids.includes(compose.sends.resolve(o.replyTo))
+            if (mine) ids.push(o.messageId)
+            return mine
+        })
+    }
+    // What was read before the chats were there, or before two of them became one, does not say
+    // whose each message is.
+    Connections {
+        target: root.chatList?.book ?? null
+        function onLoadingChanged() { reader.refreshAccounts() }
+    }
+    onChatMergesChanged: Qt.callLater(() => reader.refreshAccounts())
     // The thread's messages, and those the reader shows: a server copy of a draft that shows as
     // its own line or box is left out (artboard ThreadDraft), and so are the copy and the mirror
     // of your own message on its way, which its outgoing card shows (SendTracker.shownMessages).
@@ -542,7 +571,7 @@ AppFrame {
     Timer {
         id: markRead
         interval: 600
-        onTriggered: if (root.readerOnScreen && !root.showSummary && root.messages.some(m => m.unread)) MailService.setUnread(root.currentThread, false)
+        onTriggered: if (root.readerOnScreen && !root.showSummary && root.messages.some(m => m.unread)) MailService.setUnread(root.currentThread, false, root.partKey)
     }
     // The person set the thread's read state: using it does not change that.
     function stopAutoRead(thread) {
@@ -625,8 +654,9 @@ AppFrame {
     // The engine unarchives, as for Undo of Send and archive, and the first thread opens again in
     // the Inbox.
     function offerUnarchive(ids) {
+        const chat = partKey
         compose.showToast({ message: qsTr("Archived %1").arg(threadCount(ids.length)), icon: "check", action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true }, () => {
-            for (const id of ids) MailService.unarchiveThread(id)
+            for (const id of ids) MailService.unarchiveThread(id, chat)
             // It never left its chat: no row comes that could open it.
             if (!root.chatsShown && root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = ids[0]
         })
@@ -845,11 +875,15 @@ AppFrame {
         // Scheduled mail waits for its time, not for a quit: the quit warning leaves it out.
         outbox: JSON.parse(Composer.outboxJson).filter(m => !m.scheduled)
         canArchive: thread => actions.current?.id === thread && actions.current.inInbox && actions.current.canArchive
-        onArchiveRequested: thread => inbox.archive(thread)
+        property var archivedFrom: ({})
+        onArchiveRequested: thread => {
+            archivedFrom[thread] = root.partKey
+            inbox.archive(thread)
+        }
         onLeaving: root.endRemoval()
         // Undo of Send and archive: the thread is in the Inbox again and opens there.
         onArchiveUndone: thread => {
-            MailService.unarchiveThread(thread)
+            MailService.unarchiveThread(thread, archivedFrom[thread] ?? "")
             if (root.mailbox === "inbox" && root.folder === "" && !inbox.searching) root.unarchived = thread
         }
         defaultReplyAll: root.replyAllFirst
@@ -2591,7 +2625,7 @@ AppFrame {
             onSearchRequested: root.focusSearch()
             onReadAllRequested: {
                 Analytics.count("mark_read", "button")
-                for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false)
+                for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) MailService.setUnread(id, false, root.chatKey)
             }
             // In a merged chat the one address that its box shows.
             onEventRequested: root.eventRequested(chat.account,
@@ -3021,7 +3055,7 @@ AppFrame {
         stack.menusOpen: !root.mailContentActive || actions.menusOpen || root.globalMenusOpen || compose.sheet.visible
         stack.replyMessage: compose.replyMessage
         stack.replyLine: compose.replyLine
-        stack.outgoing: compose.sends.outgoingFor(root.threadShown)
+        stack.outgoing: root.outgoing
         stack.sends: compose.sends
 
         Connections {

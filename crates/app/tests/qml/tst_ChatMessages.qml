@@ -104,7 +104,7 @@ Item {
               then: () => {
                   check(test.named("chatNewest") === null, "no way to the newest message where it shows")
                   test.newest = test.shell.threads.threadId(0)
-                  MailService.setUnread(test.newest, true)
+                  MailService.setUnread(test.newest, true, "")
                   test.shell.threads.trash(test.newest)
               } },
             { what: "the newest leaves", until: () => test.shell.threads.rowOf(test.newest) < 0, then: () => {} },

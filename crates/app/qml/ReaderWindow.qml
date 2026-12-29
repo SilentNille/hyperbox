@@ -107,7 +107,7 @@ Window {
                 id: markRead
                 property bool asked: false
                 interval: 600
-                onTriggered: if (root.messages.some(m => m.unread)) MailService.setUnread(win.threadId, false)
+                onTriggered: if (root.messages.some(m => m.unread)) MailService.setUnread(win.threadId, false, "")
             }
 
             function showToast(options, action) {

@@ -671,7 +671,7 @@ Item {
         const out = {}
         for (const r of live.filter(hasCard)) {
             if (!out[r.thread]) out[r.thread] = []
-            out[r.thread].push({ kind: "outgoing", key: "o" + r.outbox, messageId: -(r.outbox + 1), at: r.launchedAt })
+            out[r.thread].push({ kind: "outgoing", key: "o" + r.outbox, messageId: -(r.outbox + 1), at: r.launchedAt, replyTo: r.replyTo })
         }
         if (JSON.stringify(out) !== JSON.stringify(outgoing)) outgoing = out
         askPreviews()

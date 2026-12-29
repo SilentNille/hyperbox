@@ -67,12 +67,12 @@ Item {
                   check(ids().every((_, i) => rows.itemAt(i).openerOwn || rows.itemAt(i).openerEmail === "lina.haddad@example.com"), "Lina or the person wrote it")
                   check(JSON.parse(book.currentJson).key === lina.key, "the book gives the chosen chat")
                   test.first = threads.threadId(0)
-                  MailService.setUnread(test.first, !lina.unread)
+                  MailService.setUnread(test.first, !lina.unread, "")
               } },
             { what: "a change of the mail changes the chat", until: () => JSON.parse(book.currentJson).unread !== lina.unread,
               then: () => threads.archive(test.first) },
             // The archive is one more change of the store: the flag of the next step comes after it.
-            { what: "an archived thread stays in its chat", then: () => MailService.setUnread(test.first, !!lina.unread) },
+            { what: "an archived thread stays in its chat", then: () => MailService.setUnread(test.first, !!lina.unread, "") },
             { what: "the chat after the archive", until: () => JSON.parse(book.currentJson).unread === lina.unread,
               then: () => {
                   check(threads.rowOf(test.first) >= 0, "the archived thread is in the list")

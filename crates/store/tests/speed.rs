@@ -532,7 +532,9 @@ fn chats_with_100k_messages() {
                 let ids = store.matching_thread_ids(&query, &ids).unwrap();
                 store.thread_rows(&ids).unwrap()
             });
-            step("without receipts", || book.leave_out_receipts(&mut rows));
+            step("without receipts", || {
+                book.leave_out_receipts(&chat.key, &mut rows)
+            });
         }
         let page: Vec<_> = rows.iter().take(50).map(|r| r.id).collect();
         step("the first Messages", || store.openers(&page).unwrap());

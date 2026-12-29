@@ -21,7 +21,8 @@ import "../../../ui/tests/support"
 // window; HYPERBOX_DEMO_STATE=send-offline or send-reject: what comes of it). With
 // HYPERBOX_DEMO_STATE=send-copy, names that hide an address: disguise (one person), twins (two people
 // with one name), twinsopen (all of them open), twinsreply (the reply to both). merged (two addresses
-// in one chat, with the choice of the address open). event (a new event with a group).
+// in one chat, with the choice of the address open). With HYPERBOX_DEMO_SHARED_THREAD=1: shared (a reply to
+// one of two unrelated people whose mail is in one thread). event (a new event with a group).
 Item {
     id: test
     readonly property bool busy: true
@@ -93,6 +94,7 @@ Item {
         if (["chat", "flat", "thread", "below", "full", "up", "entry", "keys", "opening", "empty", "offline", "hover", "pressed", "focus",
              "box", "write", "tall", "crowd", "everyone", "changed", "sent", "after"].includes(state)) click(row("Lina"))
         else if (state === "merged") shell.openChat("1/p/karim.mansour@example.org")
+        else if (state === "shared") shell.openChat("1/p/nora@customer.example.net")
         else if (state === "event") shell.openChat(chats.sections.groups.chats[0].key)
         else if (state === "group" || state === "both") click(find(chats.listView, c => c.objectName === "chatRow" && c.people > 1))
         else if (state === "automated") click(find(chats.listView, c => c.objectName === "chatSection" && c.section === "automated"))
@@ -182,7 +184,7 @@ Item {
                       test.chats.focusCurrent()
                       input.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
                   } else if (["box", "write", "tall", "both", "crowd", "everyone", "changed", "sent", "after", "disguise", "twins", "twinsopen", "merged"].includes(test.state)) test.write()
-                  else if (test.state === "twinsreply") {
+                  else if (test.state === "twinsreply" || test.state === "shared") {
                       test.shell.chatPane.threadOpened(0)
                       Qt.callLater(() => test.shell.compose.reply(true))
                   }

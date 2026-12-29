@@ -1,10 +1,13 @@
 //! The mail actions on a Thread, without Qt: the UI's bridge objects and the agents' tools both
 //! call these, so an action takes one path (the store first, then the sync engine's queue; offline
-//! it waits in the queue). Each returns the steps that undo exactly what it changed.
+//! it waits in the queue). Each returns the steps that undo exactly what it changed. Each takes a
+//! Thread, or a [`Part`]: a chat has only some Messages of a Thread that unrelated people share.
 
-use hyperbox_core::contract::model::{FlagChanges, FolderId, FolderRole, MessageId, ThreadId};
+use hyperbox_core::contract::model::{
+    FlagChanges, FolderId, FolderRole, MessageId, MessageMeta, ThreadId,
+};
 use hyperbox_core::contract::{Error, Result};
-use hyperbox_sync::Engine;
+use hyperbox_sync::{Engine, Part};
 use serde::{Deserialize, Serialize};
 
 /// One step that undoes an action. A list of them runs newest first.
@@ -34,16 +37,16 @@ pub enum Undo {
 }
 
 /// Stars the newest Message, or unstars every starred Message of the Thread.
-pub async fn set_starred(engine: &Engine, thread: ThreadId, starred: bool) -> Result<Vec<Undo>> {
-    let messages = engine.read(move |store| store.thread(thread)).await?;
+pub async fn set_starred(
+    engine: &Engine,
+    thread: impl Into<Part>,
+    starred: bool,
+) -> Result<Vec<Undo>> {
+    let messages = messages(engine, thread.into()).await?;
     let targets: Vec<_> = if starred {
-        messages.last().map(|(m, _)| m).into_iter().collect()
+        messages.last().into_iter().collect()
     } else {
-        messages
-            .iter()
-            .map(|(m, _)| m)
-            .filter(|m| m.flags.starred)
-            .collect()
+        messages.iter().filter(|m| m.flags.starred).collect()
     };
     let before: Vec<(i64, bool, bool)> = targets
         .iter()
@@ -61,16 +64,16 @@ pub async fn set_starred(engine: &Engine, thread: ThreadId, starred: bool) -> Re
 }
 
 /// Unread: the newest Message; read: every Message of the Thread.
-pub async fn set_unread(engine: &Engine, thread: ThreadId, unread: bool) -> Result<Vec<Undo>> {
-    let messages = engine.read(move |store| store.thread(thread)).await?;
+pub async fn set_unread(
+    engine: &Engine,
+    thread: impl Into<Part>,
+    unread: bool,
+) -> Result<Vec<Undo>> {
+    let messages = messages(engine, thread.into()).await?;
     let targets: Vec<_> = if unread {
-        messages.last().map(|(m, _)| m).into_iter().collect()
+        messages.last().into_iter().collect()
     } else {
-        messages
-            .iter()
-            .map(|(m, _)| m)
-            .filter(|m| !m.flags.seen)
-            .collect()
+        messages.iter().filter(|m| !m.flags.seen).collect()
     };
     let before: Vec<(i64, bool, bool)> = targets
         .iter()
@@ -95,25 +98,43 @@ fn flags_undo(before: Vec<(i64, bool, bool)>) -> Vec<Undo> {
     }
 }
 
-pub async fn archive(engine: &Engine, thread: ThreadId) -> Result<Vec<Undo>> {
-    engine.archive(thread).await?;
-    Ok(vec![Undo::Unarchive { thread: thread.0 }])
+/// The undo steps of an archive and a move are of a whole Thread: none for a part of one.
+fn undo_of(part: &Part, step: Undo) -> Vec<Undo> {
+    if part.only.is_none() {
+        vec![step]
+    } else {
+        Vec::new()
+    }
 }
 
-pub async fn unarchive(engine: &Engine, thread: ThreadId) -> Result<Vec<Undo>> {
-    engine.unarchive(thread).await?;
-    Ok(vec![Undo::Archive { thread: thread.0 }])
+pub async fn archive(engine: &Engine, thread: impl Into<Part>) -> Result<Vec<Undo>> {
+    let part = thread.into();
+    let thread = part.thread.0;
+    let undo = undo_of(&part, Undo::Unarchive { thread });
+    engine.archive(part).await?;
+    Ok(undo)
+}
+
+pub async fn unarchive(engine: &Engine, thread: impl Into<Part>) -> Result<Vec<Undo>> {
+    let part = thread.into();
+    let thread = part.thread.0;
+    let undo = undo_of(&part, Undo::Archive { thread });
+    engine.unarchive(part).await?;
+    Ok(undo)
 }
 
 /// Adds the Folders `add` to the Thread's Messages and takes `remove` away. The undo gives each
 /// back only where the move changed it.
 pub async fn move_to(
     engine: &Engine,
-    thread: ThreadId,
+    thread: impl Into<Part>,
     add: Vec<FolderId>,
     remove: Vec<FolderId>,
 ) -> Result<Vec<Undo>> {
-    let before = folders_of(engine, thread).await?;
+    let part = thread.into();
+    let before: Vec<Vec<FolderId>> = (messages(engine, part.clone()).await?.into_iter())
+        .map(|m| m.folders)
+        .collect();
     let added: Vec<i64> = add
         .iter()
         .filter(|f| !before.iter().all(|m| m.contains(f)))
@@ -124,20 +145,24 @@ pub async fn move_to(
         .filter(|f| before.iter().any(|m| m.contains(f)))
         .map(|f| f.0)
         .collect();
-    engine.move_to(thread, add, remove).await?;
-    Ok(vec![Undo::Folders {
-        thread: thread.0,
+    let undo = Undo::Folders {
+        thread: part.thread.0,
         add: removed,
         remove: added,
-    }])
+    };
+    let undo = undo_of(&part, undo);
+    engine.move_to(part, add, remove).await?;
+    Ok(undo)
 }
 
 /// To the trash; the undo puts each Message back in the Folders it was in. A Message that was in
 /// the trash before stays there.
-pub async fn trash(engine: &Engine, thread: ThreadId) -> Result<Vec<Undo>> {
+pub async fn trash(engine: &Engine, thread: impl Into<Part>) -> Result<Vec<Undo>> {
+    let part = thread.into();
+    let read = part.clone();
     let messages = engine
         .read(move |store| {
-            let messages = store.thread(thread)?;
+            let messages = store.thread(read.thread)?;
             let Some((first, _)) = messages.first() else {
                 return Err(Error::NotFound("This thread is gone.".into()));
             };
@@ -148,12 +173,13 @@ pub async fn trash(engine: &Engine, thread: ThreadId) -> Result<Vec<Undo>> {
                 .map(|f| f.id);
             Ok(messages
                 .into_iter()
+                .filter(|(m, _)| read.has(m.id))
                 .filter(|(m, _)| trash.is_none_or(|t| !m.folders.contains(&t)))
                 .map(|(m, _)| (m.id.0, m.folders.iter().map(|f| f.0).collect()))
                 .collect::<Vec<_>>())
         })
         .await?;
-    engine.trash(thread).await?;
+    engine.trash(part).await?;
     Ok(if messages.is_empty() {
         Vec::new()
     } else {
@@ -205,14 +231,13 @@ pub async fn undo(engine: &Engine, steps: Vec<Undo>) -> Result<()> {
     Ok(())
 }
 
-/// Each Message's Folders.
-async fn folders_of(engine: &Engine, thread: ThreadId) -> Result<Vec<Vec<FolderId>>> {
+/// The Messages of the Thread or of the part of it, oldest first.
+async fn messages(engine: &Engine, part: Part) -> Result<Vec<MessageMeta>> {
     engine
         .read(move |store| {
-            Ok(store
-                .thread(thread)?
-                .into_iter()
-                .map(|(m, _)| m.folders)
+            Ok((store.thread(part.thread)?.into_iter())
+                .map(|(m, _)| m)
+                .filter(|m| part.has(m.id))
                 .collect())
         })
         .await
