@@ -14,6 +14,7 @@ More control over grouping for those who look for it, out of the way for everyon
 - [ ] Move one thread to another chat, and back.
 - [ ] Mark a sender as automated or as a person.
 - [ ] Put these in a closed part of Settings › Appearance, with a switch that shows a grouping button over the chat list.
+- [ ] A Hyperbox file carries the merged chats too, as it does `appearance/chatArrangement`.
 
 ## Done when
 - [ ] Tests cover each one, a restart, and who a mail goes to after it.
