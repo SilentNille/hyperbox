@@ -20,7 +20,7 @@ pub struct ChatThread {
     pub account: AccountId,
     /// The newest Message's date. A draft, a deleted Message and a read receipt do not count.
     pub date: Timestamp,
-    /// A Message that is no read receipt is unread.
+    /// A Message is unread. A draft, a deleted Message and a read receipt do not count.
     pub unread: bool,
     /// How many of its Messages are read receipts ([`read_receipt`]), which chats leave out.
     pub receipts: u32,
@@ -93,7 +93,7 @@ impl ChatThread {
             id,
             account,
             date: newest.date,
-            unread: messages.iter().any(|m| !m.seen && !m.receipt),
+            unread: messages.iter().any(|m| m.counts() && !m.hidden && !m.seen),
             receipts: messages.iter().filter(|m| m.receipt).count() as u32,
             automated: messages.iter().all(|m| m.automated),
             snippet: newest.snippet.clone(),
@@ -631,13 +631,16 @@ impl Book {
         newest_first(found).iter().map(|k| k.thread.id).collect()
     }
 
-    /// Takes the read receipts out of the rows of the chat `key`: their date, their number and their unread
-    /// state. The rows are newest first again.
+    /// Takes the read receipts out of the rows of the chat `key`: their date and their number. A row is
+    /// unread only when the chat counts it as unread. The rows are newest first again.
     pub fn leave_out_receipts(&self, key: &str, rows: &mut [ThreadRow]) {
         for row in rows.iter_mut() {
-            if let Some(t) = self.part(key, row.id).filter(|t| t.receipts > 0) {
+            let Some(t) = self.part(key, row.id) else {
+                continue;
+            };
+            row.unread = row.unread && t.unread;
+            if t.receipts > 0 {
                 row.date = t.date;
-                row.unread = t.unread;
                 row.count = row.count.saturating_sub(t.receipts);
             }
         }

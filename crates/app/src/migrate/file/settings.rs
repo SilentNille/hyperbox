@@ -68,6 +68,7 @@ pub const KEYS: &[(&str, Kind)] = &[
     ),
     ("appearance/chatThread", Choice(&["beside", "full"])),
     ("appearance/chatAutomated", Bool),
+    ("appearance/chatRead", Choice(&["open", "message"])),
     ("appearance/chatEnter", Choice(&["line", "send"])),
     ("appearance/readingPane", Choice(&["right", "bottom"])),
     ("appearance/density", Choice(&["compact", "comfortable"])),

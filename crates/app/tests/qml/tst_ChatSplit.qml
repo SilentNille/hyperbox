@@ -21,6 +21,8 @@ Item {
     Component { id: appWindow; Main { width: 1440; height: 900 } }
     Component.onCompleted: {
         look.setValue("mailView", "chat")
+        // Not when the chat opens: tst_ChatRead.
+        look.setValue("chatRead", "message")
         look.sync()
         composeFile.setValue("undoSend", 0)
         composeFile.sync()
@@ -202,6 +204,7 @@ Item {
             { what: "of both", until: () => test.shell.currentThread === test.thread && !!test.shell.thread, then: () => {
                 test.check(test.senders().includes("ben@example.org") && test.senders().includes("nora@customer.example.net"), "everybody's mail, got " + test.senders())
                 look.setValue("mailView", undefined)
+                look.setValue("chatRead", undefined)
                 composeFile.setValue("undoSend", undefined)
             } },
         ]

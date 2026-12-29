@@ -327,3 +327,51 @@ fn unrelated_people_that_a_header_joins_have_a_chat_each() {
         assert_eq!(people, [["customer@example.net"], ["sam@example.org"]]);
     }
 }
+
+/// What makes a chat unread is what it shows: no draft, nothing in Trash or Spam.
+#[test]
+fn unread_drafts_and_deleted_mail_leave_no_badge() {
+    let mut f = fixture();
+    let folders = f
+        .store
+        .set_folders(
+            f.account,
+            &[
+                folder("INBOX", "Inbox", Some(FolderRole::Inbox)),
+                folder("Trash", "Trash", Some(FolderRole::Trash)),
+                folder("Spam", "Spam", Some(FolderRole::Spam)),
+            ],
+        )
+        .unwrap();
+    let (inbox, trash, spam) = (folders[0].id, folders[1].id, folders[2].id);
+    let seen = Flags {
+        seen: true,
+        ..Flags::default()
+    };
+    for (id, folder, draft, unread) in [
+        ("draft", inbox, true, false),
+        ("trashed", trash, false, false),
+        ("junk", spam, false, false),
+        ("new", inbox, false, true),
+    ] {
+        let first = format!("first-{id}");
+        f.add(&MessageMeta {
+            flags: seen,
+            ..in_folder(f.account, &first, inbox)
+        });
+        f.add(&MessageMeta {
+            folders: vec![folder],
+            date: 2_000,
+            flags: Flags {
+                draft,
+                ..Flags::default()
+            },
+            ..reply(f.account, id, &first)
+        });
+        let threads = f.store.chat_threads_of(&[f.thread_of(id)]).unwrap();
+        assert_eq!(threads[0].unread, unread, "{id}");
+    }
+    let threads = sorted(f.store.chat_threads(f.account).unwrap());
+    let demo = by_contract(&f.store, f.account, &[trash, spam]);
+    assert_eq!(threads, sorted(demo), "the demo's way");
+}

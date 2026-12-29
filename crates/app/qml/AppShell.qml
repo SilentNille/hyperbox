@@ -30,6 +30,8 @@ AppFrame {
     property bool chatThreadFull: false
     property bool chatAutomated: true
     property bool chatEnterSends: false
+    // A chat is read when the person opens it, not only each thread when it opens.
+    property bool chatReads: true
     // The chats that the person merged, as the settings keep them (hyperbox_core::merges).
     property string chatMerges: "{}"
     signal chatMergesRequested(string merges)
@@ -105,6 +107,7 @@ AppFrame {
             else if (chatThreadFull) leaveThreadPage()
         } else if (!chatsShown && chatsApplied) {
             chatsApplied = false
+            leaveChat()
             inbox.setChat("")
             list.currentIndex = -1
             chosenThread = -1
@@ -137,8 +140,39 @@ AppFrame {
         chatMergesRequested(chatList.book.separated(chat.key))
         openChat(text?.chat ?? chat.addresses[0]?.key ?? chat.key)
     }
-    // A chat the person chose, or that holds a thread to open.
-    function openChat(key, thread = -1) {
+    // The chat that the person opened, while it is on show; empty for one that opened by itself.
+    property string chatVisited: ""
+    // Its threads that this visit read, by id: their dots stay until the person leaves the chat.
+    property var chatDots: ({})
+    function leaveChat() {
+        chatVisited = ""
+        chatDots = {}
+    }
+    // The person looks at its newest message. New mail counts too: it is read when they see it.
+    readonly property bool chatSeen: chatReads && chatActive && chatRowsIn && chatVisited === chatKey && Window.active
+        && (chatPane?.visible ?? false) && chatPane.listView.atNewest
+    onChatSeenChanged: readChat()
+    onChatChanged: readChat()
+    function readChat() {
+        if (!chatSeen || !chat) chatRead.stop()
+        else if (chat.unread > 0 && !chatRead.running) chatRead.start()
+    }
+    Timer {
+        id: chatRead
+        interval: markRead.interval
+        onTriggered: {
+            if (!root.chatSeen) return
+            const dots = Object.assign({}, root.chatDots)
+            for (const id of JSON.parse(root.chatList.book.unreadIn(root.chatKey))) {
+                dots[id] = true
+                MailService.setUnread(id, false, root.chatKey)
+            }
+            root.chatDots = dots
+        }
+    }
+    // A chat the person chose, or that holds a thread to open. `chosen`: the person did it, not an
+    // agent.
+    function openChat(key, thread = -1, chosen = true) {
         key = chatNow(key)
         // Another chat's thread is chosen when its rows arrive. The same chat comes back from a search.
         if (key !== chatKey || !chatActive) {
@@ -146,6 +180,10 @@ AppFrame {
             showChat(key)
         } else if (thread < 0) chatPane.showNewest()
         else Qt.callLater(selectPendingThread)
+        if (chosen) {
+            chatVisited = chatKey
+            readChat()
+        }
         pendingThread = thread
         showPage(1, Qt.OtherFocusReason)
     }
@@ -164,6 +202,7 @@ AppFrame {
         openedThread = -1
         unarchived = -1
         pickFirst = false
+        if (key !== chatKey) leaveChat()
         chatKey = key
         windowSettings.lastChat = key
         // With no chat chosen the list is empty, not the Inbox: no chat has this key.
@@ -576,6 +615,8 @@ AppFrame {
     // The person set the thread's read state: using it does not change that.
     function stopAutoRead(thread) {
         markRead.stop()
+        // Until the person opens the chat again.
+        chatVisited = ""
         if (thread === currentThread) chosenThread = thread
     }
 
@@ -1268,7 +1309,7 @@ AppFrame {
         const key = chatsShown && thread >= 0 ? chatList.book.chatOf(thread) : ""
         if (key !== "") {
             if (scope >= 0 && scope !== account) go(account, "inbox", "")
-            openChat(key, thread)
+            openChat(key, thread, chosen)
             if (chosen) choose(thread)
             openReader(false)
             return
@@ -2612,6 +2653,7 @@ AppFrame {
             photoResolver: list.photoResolver
             mergeable: mergePicker.fits(chat)
             sendRows: root.sendRows
+            dots: root.chatDots
             sends: root.chatRowsIn ? chatSends.shown : []
             footer: ChatBox {
                 width: parent.width
