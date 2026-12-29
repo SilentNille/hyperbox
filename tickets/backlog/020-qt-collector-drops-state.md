@@ -21,11 +21,11 @@ With `QV4_GC_TIMELIMIT=0` (a collection runs in one go) none of them failed. Whi
 **On a Mac, `hyperbox-capture` runs the QML tests with `QV4_GC_TIMELIMIT=0`** (`Platform::capture_stage`), or every ticket would hit it in other tests. So the tests do not show this fault. To see it: `QV4_GC_TIMELIMIT=5 python3 tools/hb.py qmltest tst_Settings tst_UsageDataSettings`, a few times.
 
 ## Tasks
-- [ ] Decide with the owner: the app sets `QV4_GC_TIMELIMIT=0` at start (measure how long one collection takes: a frame has 4 to 16 ms), or a Qt version with the fix, or place by place.
-- [ ] Take `WHOLE_COLLECTIONS` out of `MacOS::capture_stage`, and `// env: QV4_GC_TIMELIMIT=0` out of `tst_KeyboardSettings` and `tst_HyperboxFileFirstStart`.
+- [x] Decide with the owner: the app sets `QV4_GC_TIMELIMIT=0` at start (measure how long one collection takes: a frame has 4 to 16 ms), or a Qt version with the fix, or place by place.
+- [ ] With Qt 6.12.2: take the limit out of `platform::configure_qt`, `WHOLE_COLLECTIONS` out of `MacOS::capture_stage`, and `// env: QV4_GC_TIMELIMIT=0` out of `tst_KeyboardSettings` and `tst_HyperboxFileFirstStart`.
 
 ## Done when
-- [ ] The five tests above pass 10 times in a row in the way the app runs.
+- [x] The five tests above pass 10 times in a row in the way the app runs.
 
 ## Log
 - 2026-12-29, **blocked: a decision for the owner**. No code changed.
@@ -55,3 +55,6 @@ With `QV4_GC_TIMELIMIT=0` (a collection runs in one go) none of them failed. Whi
   2. Wait for Qt 6.12.2, and its WebEngine build. The fault stays in the app until then.
   3. Repair place by place. It does not end: each change of the QML moves the fault.
 - Not run: the five tests 10 times, fmt, clippy, Rust tests and the full QML run, because nothing changed in the app.
+- 2026-12-29, the owner chose option 1. `platform::configure_qt` sets `QV4_GC_TIMELIMIT=0` at the app's start on every system; a value set by hand wins. In the demo each collection now ends within 1 to 16 ms of its start; with Qt's default (5) the same took up to 143 ms, with other work between the slices.
+- `tst_Settings`, `tst_UsageDataSettings`, `tst_AiBackendSettings`, `tst_AiSettingsFlow` and `tst_NavStackSwipe` passed 10 of 10 runs each with the limit that the app has now. clippy and fmt clean. Not checked on Linux.
+- **Open**: the way back with Qt 6.12.2 (planned for 2027-01-14). The ticket stays in the backlog for it.

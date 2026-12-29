@@ -351,6 +351,11 @@ pub unsafe fn set_qt_env(name: &str, value: impl AsRef<std::ffi::OsStr>) {
 /// in place of the platform's choice (for example `kde`). It wins over `QT_QPA_PLATFORMTHEME`,
 /// which desktop setups often set for every Qt app.
 ///
+/// QML's garbage collector runs in one go: in slices it drops properties of live objects
+/// (QTBUG-152364), so a setting has no value or a button does nothing. A collection then takes about
+/// two frames (`docs/agents/qml.md`). Qt 6.12.2 has the fix: take this out with it.
+/// `QV4_GC_TIMELIMIT` wins.
+///
 /// # Safety
 /// Sets environment variables: call it before any other thread starts.
 pub unsafe fn configure_qt(platform: &dyn Platform) {
@@ -359,6 +364,10 @@ pub unsafe fn configure_qt(platform: &dyn Platform) {
     if let Some(theme) = theme {
         // SAFETY: the caller promises that no other thread runs yet.
         unsafe { set_qt_env("QT_QPA_PLATFORMTHEME", theme) };
+    }
+    if std::env::var_os("QV4_GC_TIMELIMIT").is_none() {
+        // SAFETY: the caller promises that no other thread runs yet.
+        unsafe { set_qt_env("QV4_GC_TIMELIMIT", "0") };
     }
     // SAFETY: the caller promises that no other thread runs yet.
     unsafe { configure_controls_style(platform) };
