@@ -47,6 +47,7 @@ pub use invitations::{Invitation, Outcome as InvitationOutcome};
 mod jobs;
 pub use jobs::{FailedJob, MAX_ATTEMPTS};
 mod local;
+pub use local::Part;
 mod moving;
 pub use moving::{KeyListing, KeyPage, MessageKey, Switched};
 mod outcomes;
@@ -986,16 +987,18 @@ impl Engine {
     /// Takes the Thread out of the Inbox. `Error::Rejected` for an IMAP Account without an
     /// Archive folder, before any change.
     /// A "No reply yet" reminder of the Thread ends with it.
-    pub async fn archive(&self, thread: ThreadId) -> Result<()> {
-        self.dismiss_reminder(thread).await?;
-        self.local(move |s| local::archive(s, thread)).await
+    pub async fn archive(&self, thread: impl Into<Part>) -> Result<()> {
+        let part = thread.into();
+        self.dismiss_reminder_of(&part).await?;
+        self.local(move |s| local::archive(s, &part)).await
     }
 
     /// Undoes [`Engine::archive`]: the Thread's Messages that are not in Sent go back to the
     /// Inbox (from the Archive Folder that archive chose). `Error::Rejected` for an Account
     /// without an Inbox Folder.
-    pub async fn unarchive(&self, thread: ThreadId) -> Result<()> {
-        self.local(move |s| local::unarchive(s, thread)).await
+    pub async fn unarchive(&self, thread: impl Into<Part>) -> Result<()> {
+        let part = thread.into();
+        self.local(move |s| local::unarchive(s, &part)).await
     }
 
     /// Adds Folders to and removes Folders from every Message of the Thread.
@@ -1003,18 +1006,28 @@ impl Engine {
     /// Message would be left in no Folder.
     pub async fn move_to(
         &self,
-        thread: ThreadId,
+        thread: impl Into<Part>,
         add: Vec<FolderId>,
         remove: Vec<FolderId>,
     ) -> Result<()> {
-        self.local(move |s| local::move_to(s, thread, &add, &remove))
+        let part = thread.into();
+        self.local(move |s| local::move_to(s, &part, &add, &remove))
             .await
     }
 
     /// Moves the Thread to the trash. A "No reply yet" reminder of the Thread ends with it.
-    pub async fn trash(&self, thread: ThreadId) -> Result<()> {
-        self.dismiss_reminder(thread).await?;
-        self.local(move |s| local::trash(s, thread)).await
+    pub async fn trash(&self, thread: impl Into<Part>) -> Result<()> {
+        let part = thread.into();
+        self.dismiss_reminder_of(&part).await?;
+        self.local(move |s| local::trash(s, &part)).await
+    }
+
+    /// The reminder is of the whole Thread: an action on some of its Messages leaves it.
+    async fn dismiss_reminder_of(&self, part: &Part) -> Result<()> {
+        match part.only {
+            None => self.dismiss_reminder(part.thread).await,
+            Some(_) => Ok(()),
+        }
     }
 
     /// Undoes [`Engine::trash`]: each Message in the trash goes back to its own Folders, as they
