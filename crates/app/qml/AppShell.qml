@@ -29,6 +29,8 @@ AppFrame {
     property bool chatCompact: false
     property bool chatThreadFull: false
     property bool chatAutomated: true
+    // The button over the list of chats and the further choices of the grouping in the menus.
+    property bool chatTools: false
     property bool chatEnterSends: false
     // A chat is read when the person opens it, not only each thread when it opens.
     property bool chatReads: true
@@ -143,6 +145,11 @@ AppFrame {
         const text = compose.chats.textOf(chat)
         chatMergesRequested(chatList.book.separated(chat.key))
         openChat(text?.chat ?? chat.addresses[0]?.key ?? chat.key)
+    }
+    // The sender is a person or a machine from now on: their mail is in one chat of that kind.
+    function markChat(chat, automated) {
+        chatMergesRequested(chatList.book.marked(chat.key, automated))
+        if (chatKey === chat.key) openChat(chat.key, -1, chatVisited === chat.key)
     }
     // The chat that the person opened, while it is on show; empty for one that opened by itself.
     property string chatVisited: ""
@@ -2040,6 +2047,8 @@ AppFrame {
                     automated: root.chatAutomated
                     merges: root.chatMerges
                     arrangement: root.chatArrangement
+                    tools: root.chatTools
+                    onMarkRequested: (chat, automated) => root.markChat(chat, automated)
                     onArrangementRequested: arrangement => root.chatArrangementRequested(arrangement)
                     onSectionRemoved: (name, before) => compose.showToast({ message: qsTr("Deleted the section %1").arg(name), icon: "trash", action: qsTr("Undo"), kbd: Keymap.hint("app.undo"), undo: true },
                         () => root.chatArrangementRequested(before))

@@ -35,6 +35,9 @@ Item {
     // The person deleted the section `name`; `before` brings it back.
     signal sectionRemoved(string name, string before)
     readonly property alias arrange: arrange
+    // Settings › Appearance › Grouping: the further choices.
+    property bool tools: false
+    signal markRequested(var chat, bool automated)
     readonly property bool automatedShown: automated || filtered
     property Component photoResolver: null
     readonly property int islandGap: Theme.islands ? 6 : 0
@@ -132,7 +135,9 @@ Item {
         book: book
         own: root.sections.own ?? []
         arrangement: root.arrangement
+        tools: root.tools
         onRequested: arrangement => root.arrangementRequested(arrangement)
+        onMarkRequested: (chat, automated) => root.markRequested(chat, automated)
         onRemoved: (name, before) => root.sectionRemoved(name, before)
         onFinished: if (!rows.activeFocus && root.visible) rows.forceActiveFocus(rows.quiet ? Qt.MouseFocusReason : Qt.TabFocusReason)
     }

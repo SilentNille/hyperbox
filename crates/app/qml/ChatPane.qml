@@ -75,7 +75,7 @@ Item {
     readonly property bool group: (chat?.people.length ?? 0) > 1
     // The chat can share its place with another one, or it has the mail of more than one address.
     property bool mergeable: false
-    readonly property bool merged: (chat?.keys?.length ?? 0) > 0
+    readonly property bool merged: (chat?.keys ?? []).filter(k => /^\d+\/p\//.test(k)).length > 1
     readonly property alias menu: menu
 
     // Settings › Appearance: rows in place of bubbles, all from the left, and less space.

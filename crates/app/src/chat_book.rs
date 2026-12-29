@@ -73,6 +73,11 @@ pub mod qobject {
         #[qinvokable]
         fn separated(self: &ChatBook, key: &QString) -> QString;
 
+        /// The settings' text with the one sender of the chat `key` marked as automated or as a
+        /// person; as it is for a chat with more people.
+        #[qinvokable]
+        fn marked(self: &ChatBook, key: &QString, automated: bool) -> QString;
+
         /// The person's pins, names and sections, as the settings have them
         /// (`hyperbox_core::arrange`). A book without them has the chats by kind.
         #[qinvokable]
@@ -110,7 +115,7 @@ use hyperbox_core::contract::model::{
 };
 use hyperbox_core::contract::query::{Query, Term};
 use hyperbox_core::contract::store::{Page, Store};
-use hyperbox_core::merges::{Merges, Set};
+use hyperbox_core::merges::{Kind, Merges};
 use hyperbox_mcp::settings::account_key;
 use hyperbox_store::{chat_thread_in, opener_in};
 use hyperbox_sync::{Event, Part};
@@ -166,13 +171,14 @@ fn merges() -> MutexGuard<'static, Merges> {
 }
 
 /// The merges of the accounts that are here. An id with another address is another account.
-fn sets<'a>(
+fn groups<'a>(
     merges: &Merges,
     accounts: impl IntoIterator<Item = &'a Account>,
-) -> Vec<(AccountId, Vec<Set>)> {
-    (accounts.into_iter())
-        .map(|a| (a.id, merges.of(&account_key(a.id.0, &a.address)).to_vec()))
-        .collect()
+) -> Vec<Vec<String>> {
+    let accounts: Vec<_> = (accounts.into_iter())
+        .map(|a| (a.id, account_key(a.id.0, &a.address)))
+        .collect();
+    merges.groups(&accounts)
 }
 
 /// The account and the address of the key of a chat with one person; `None` for a group, a sender
@@ -318,7 +324,7 @@ async fn keep_current(s: &'static Service) {
         {
             let mut book = change();
             book.set_accounts(own.collect::<Vec<_>>());
-            book.set_merges(sets(&merges(), &known));
+            book.set_merges(groups(&merges(), &known));
         }
         let mut error = String::new();
         // Also before a read of everything: what is written from here on is for the next one.
@@ -714,7 +720,7 @@ impl qobject::ChatBook {
             let mut book = change();
             let mut merges = merges();
             *merges = Merges::parse(&text.to_string());
-            book.set_merges(sets(&merges, accounts.borrow().values()));
+            book.set_merges(groups(&merges, accounts.borrow().values()));
         }
         // The first read is still to come: it has the merges too.
         shared().reads.send_if_modified(|r| {
@@ -747,6 +753,23 @@ impl qobject::ChatBook {
             && let Some(saved) = saved_key(account)
         {
             merges.separate(&saved, email);
+        }
+        QString::from(merges.to_text().as_str())
+    }
+
+    fn marked(&self, key: &QString, automated: bool) -> QString {
+        let mut merges = merges().clone();
+        // An automated sender has a key like a person's, with another kind.
+        let person = key.to_string().replacen("/a/", "/p/", 1);
+        if let Some((account, email)) = one_person(&person)
+            && let Some(saved) = saved_key(account)
+        {
+            let kind = if automated {
+                Kind::Automated
+            } else {
+                Kind::Person
+            };
+            merges.mark(&saved, email, kind);
         }
         QString::from(merges.to_text().as_str())
     }
@@ -951,10 +974,10 @@ mod tests {
         accounts[0].id = AccountId(1);
         let mut merges = Merges::default();
         merges.join(&account_key(1, &accounts[0].address), "a@x", "b@x");
-        assert_eq!(sets(&merges, &accounts[..1])[0].1.len(), 1);
+        assert_eq!(groups(&merges, &accounts[..1]).len(), 1);
         // The id of an account that went, on another one.
         accounts[0].address = "new@example.com".into();
-        assert!(sets(&merges, &accounts[..1])[0].1.is_empty());
+        assert!(groups(&merges, &accounts[..1]).is_empty());
     }
 
     /// Both ways to read the chats give the same ones, on the demo's mail.
@@ -1031,7 +1054,7 @@ mod tests {
         book.set_accounts(
             (accounts.iter()).map(|a| (a.id, own_addresses(std::slice::from_ref(a)))),
         );
-        book.set_merges(sets(&merges(), &accounts));
+        book.set_merges(groups(&merges(), &accounts));
         for a in accounts {
             book.replace(a.id, read(s, a.id).await.unwrap());
         }
@@ -1168,7 +1191,7 @@ mod tests {
             let both = threads.len() + book().threads(&other.key).len();
             merges().join(&saved, "lina.haddad@example.com", &other.people[0].email);
             let known: Vec<Account> = s.watch_accounts().borrow().values().cloned().collect();
-            let made = sets(&merges(), &known);
+            let made = groups(&merges(), &known);
             change().set_merges(made);
             current(s, "merge", |b| b.threads(lina).len() == both).await;
             s.engine.trash(first).await.unwrap();

@@ -162,6 +162,8 @@ Window {
         property string chatThread: "beside"
         // The section Automated in the list of chats.
         property bool chatAutomated: true
+        // The button over the list of chats and the further choices of the grouping in the menus.
+        property bool chatTools: false
         // What makes a chat read: open (the chat opens) | message (each message opens)
         property string chatRead: "open"
         // Enter in the box under a chat: line (adds one) | send
@@ -1028,6 +1030,7 @@ Window {
                 chatCompact: appearanceSettings.chatSpacing === "compact"
                 chatThreadFull: appearanceSettings.chatThread === "full"
                 chatAutomated: appearanceSettings.chatAutomated
+                chatTools: appearanceSettings.chatTools
                 chatReads: appearanceSettings.chatRead !== "message"
                 chatEnterSends: appearanceSettings.chatEnter === "send"
                 chatMerges: appearanceSettings.chatMerges

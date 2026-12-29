@@ -16,6 +16,9 @@ Item {
     // The settings' text now, for Undo.
     property string arrangement
 
+    // The further choices show too.
+    property bool tools: false
+
     // What the open menu, picker or dialog is about: a chat, or a section.
     property var chat: null
     property var section: null
@@ -28,9 +31,13 @@ Item {
     readonly property alias picker: picker
     readonly property alias naming: naming
 
+    // The chat is with one sender, by one address.
+    readonly property bool single: chat !== null && chat.people.length === 1 && chat.addresses.length === 0
     signal requested(string arrangement)
     // The section `name` is gone; `before` is the settings' text that has it.
     signal removed(string name, string before)
+    // The one sender of `chat` is a machine, or a person.
+    signal markRequested(var chat, bool automated)
     // All of it closed: the keyboard goes back to the list.
     signal finished()
 
@@ -74,6 +81,14 @@ Item {
                 picker.open()
                 picker.input.forceActiveFocus()
             }
+        }
+        MenuSeparator { visible: root.tools && root.single }
+        MenuItem {
+            readonly property bool automated: root.chat?.section === "automated"
+            visible: root.tools && root.single
+            icon.name: automated ? "user" : "bot"
+            text: automated ? qsTr("Mark as a person") : qsTr("Mark as automated")
+            onTriggered: root.markRequested(root.chat, !automated)
         }
     }
     Menu {

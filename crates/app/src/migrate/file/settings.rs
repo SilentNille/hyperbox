@@ -74,6 +74,7 @@ pub const KEYS: &[(&str, Kind)] = &[
     ),
     ("appearance/chatThread", Choice(&["beside", "full"])),
     ("appearance/chatAutomated", Bool),
+    ("appearance/chatTools", Bool),
     ("appearance/chatRead", Choice(&["open", "message"])),
     ("appearance/chatEnter", Choice(&["line", "send"])),
     ("appearance/chatArrangement", Chats),
@@ -568,7 +569,10 @@ mod tests {
         assert_eq!(
             made(merges(
                 &key,
-                json!([["lina@home.example", "lina@old.example"], ["a@x.example", "b@x.example"]])
+                json!([
+                    ["lina@home.example", "lina@old.example"],
+                    ["a@x.example", "b@x.example"]
+                ])
             )),
             [
                 "a@x.example b@x.example",
