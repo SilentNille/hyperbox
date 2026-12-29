@@ -38,9 +38,11 @@ macro_rules! receipt {
 const THREADS: &str = concat!(
     "SELECT t.id, t.account, n.date,
         t.unread AND EXISTS (SELECT 1 FROM messages u
-            WHERE u.thread = t.id AND u.seen = 0 AND NOT ",
+            WHERE u.thread = t.id AND u.seen = 0 AND u.draft = 0 AND NOT ",
     receipt!("u"),
-    "), t.automated, n.snippet, n.sender, m.sender, m.to_list, m.cc_list,
+    " AND NOT EXISTS (
+                SELECT 1 FROM message_folders mf JOIN folders d ON d.id = mf.folder
+                WHERE mf.message = u.id AND d.role IN ('trash', 'spam'))), t.automated, n.snippet, n.sender, m.sender, m.to_list, m.cc_list,
         (SELECT count(*) FROM messages r WHERE r.thread = t.id AND ",
     receipt!("r"),
     ")

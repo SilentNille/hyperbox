@@ -20,6 +20,8 @@ Item {
     Component { id: appWindow; Main { width: 1440; height: 900 } }
     Component.onCompleted: {
         look.setValue("mailView", "chat")
+        // Not when the chat opens: tst_ChatRead.
+        look.setValue("chatRead", "message")
         look.sync()
         undoTime(30)
         window = appWindow.createObject(test)
@@ -158,6 +160,7 @@ Item {
             } },
             { what: "all is read", until: () => test.shell.chat?.unread === 0 && test.find(test.pane, c => c.objectName === "chatReadAll") === null, then: () => {
                 look.setValue("mailView", undefined)
+                look.setValue("chatRead", undefined)
                 composeFile.setValue("undoSend", undefined)
                 test.flow.toast.close()
             } },

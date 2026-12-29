@@ -124,6 +124,15 @@ pub const KEYS: &[Key] = &[
         about: "Chat view: the list of chats has the section Automated.",
     },
     Key {
+        name: "chat_read",
+        needs: Action::Appearance,
+        category: "appearance",
+        stored: "chatRead",
+        kind: Kind::Choice(&[("open", "open"), ("message", "message")]),
+        default: r#""open""#,
+        about: "Chat view: a chat is read when it opens, or each message when it opens.",
+    },
+    Key {
         name: "chat_enter",
         needs: Action::Compose,
         category: "appearance",

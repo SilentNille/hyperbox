@@ -89,7 +89,7 @@ Item {
         steps: [
             { what: "the chats", until: () => test.list?.sections.automated.total > 0, then: () => {
                 test.machine = test.list.sections.automated.chats[0].key
-                check(!test.shell.chatFlat && !test.shell.chatCompact && !test.shell.chatThreadFull && test.shell.chatAutomated && !test.shell.chatEnterSends, "the defaults")
+                check(!test.shell.chatFlat && !test.shell.chatCompact && !test.shell.chatThreadFull && test.shell.chatAutomated && !test.shell.chatEnterSends && test.shell.chatReads, "the defaults")
                 check(test.section("automated") !== null, "Automated is in the list")
                 test.shell.openChat(test.machine)
             } },
@@ -116,6 +116,7 @@ Item {
                 test.choose("chatStyleControl", "Flat rows")
                 test.choose("chatSpacingControl", "Compact")
                 test.choose("chatThreadControl", "Full width")
+                test.choose("chatReadControl", "Message opens")
                 test.choose("chatEnterControl", "Sends")
                 const automated = test.named(test.settings.pages, "chatAutomatedSwitch")
                 Scroll.reveal(automated)
@@ -123,6 +124,7 @@ Item {
             } },
             { what: "each choice is in the app and in the file at once", until: () => test.shell.chatFlat && test.shell.chatCompact && test.shell.chatThreadFull
                   && !test.shell.chatAutomated && test.shell.chatEnterSends && look.value("chatStyle") === "flat" && look.value("chatSpacing") === "compact"
+                  && !test.shell.chatReads && look.value("chatRead") === "message"
                   && look.value("chatThread") === "full" && look.value("chatEnter") === "send" && String(look.value("chatAutomated")) === "false",
               then: () => test.window.closeSettings() },
             { what: "the chat again", until: () => test.shell.visible && !test.settings.visible && test.shows(test.lina), then: () => {
@@ -182,7 +184,7 @@ Item {
             // Read again from the file.
             { what: "the window is gone", until: () => !test.window, then: () => test.window = appWindow.createObject(test) },
             { what: "a new window", until: () => test.list?.sections.people.total > 0, then: () => {
-                check(test.shell.chatFlat && test.shell.chatCompact && test.shell.chatThreadFull && !test.shell.chatAutomated && test.shell.chatEnterSends, "the choices are kept")
+                check(test.shell.chatFlat && test.shell.chatCompact && test.shell.chatThreadFull && !test.shell.chatAutomated && !test.shell.chatReads && test.shell.chatEnterSends, "the choices are kept")
                 check(test.section("automated") === null, "Automated is still hidden")
                 test.window.openSettingsSection("Appearance")
             } },
@@ -208,10 +210,10 @@ Item {
                 test.window.openSettingsSection("Appearance")
             } },
             { what: "Classic", until: () => !test.shell.chatMode && !!test.settings?.pages.themeControl.visible && !test.settings.pages.stack.busy, then: () => {
-                for (const name of ["chatStyleControl", "chatSpacingControl", "chatThreadControl", "chatAutomatedSwitch", "chatEnterControl"])
+                for (const name of ["chatStyleControl", "chatSpacingControl", "chatThreadControl", "chatAutomatedSwitch", "chatReadControl", "chatEnterControl"])
                     check(test.named(test.settings.pages, name) === null, name + " shows only in Chat")
                 check(test.shell.paged === test.shell.compact, "Classic has its pane beside the list")
-                for (const name of ["mailView", "chatStyle", "chatSpacing", "chatThread", "chatAutomated", "chatEnter"]) look.setValue(name, undefined)
+                for (const name of ["mailView", "chatStyle", "chatSpacing", "chatThread", "chatAutomated", "chatRead", "chatEnter"]) look.setValue(name, undefined)
                 composeFile.setValue("undoSend", undefined)
             } }
         ]

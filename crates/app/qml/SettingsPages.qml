@@ -978,6 +978,22 @@ Item {
                 }
                 SettingRow {
                     visible: root.appearance.mailView === "chat"
+                    title: qsTr("Mark as read")
+                    description: qsTr("When a chat opens, all its messages are read, on your other devices too. The new ones keep their dots until you leave the chat.")
+                    Segmented {
+                        objectName: "chatReadControl"
+                        Layout.preferredWidth: Theme.px(240)
+                        label: qsTr("Mark as read")
+                        options: [
+                            { value: "open", label: qsTr("Chat opens") },
+                            { value: "message", label: qsTr("Message opens") }
+                        ]
+                        value: root.appearance.chatRead === "message" ? "message" : "open"
+                        onActivated: v => root.appearance.chatRead = v
+                    }
+                }
+                SettingRow {
+                    visible: root.appearance.mailView === "chat"
                     title: qsTr("Enter key")
                     description: root.appearance.chatEnter === "send"
                         ? qsTr("In the box under a chat. %1 adds a line.").arg(KeyLabel.text("Shift Enter"))

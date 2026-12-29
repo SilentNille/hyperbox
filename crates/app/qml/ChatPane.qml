@@ -45,6 +45,8 @@ Item {
     property Component photoResolver: null
     // By thread: a reply on its way ({ status }).
     property var sendRows: ({})
+    // By thread: read since the chat opened, and still marked as new.
+    property var dots: ({})
     // The mails of this chat on their way (ChatSends.shown), under the messages. `shownSends`
     // follows with the messages held in their places.
     property var sends: []
@@ -449,7 +451,7 @@ Item {
                     readonly property bool own: model.openerOwn ?? false
                     readonly property bool atRight: own && !root.flat
                     readonly property bool current: ListView.isCurrentItem
-                    readonly property bool unread: model.unread ?? false
+                    readonly property bool unread: (model.unread ?? false) || root.dots[threadId] === true
                     readonly property int replies: Math.max(0, (model.count ?? 1) - 1)
                     readonly property var files: model.openerFiles ? JSON.parse(model.openerFiles) : []
                     readonly property var send: root.sendRows[model.threadId] ?? null

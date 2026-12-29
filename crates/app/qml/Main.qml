@@ -162,6 +162,8 @@ Window {
         property string chatThread: "beside"
         // The section Automated in the list of chats.
         property bool chatAutomated: true
+        // What makes a chat read: open (the chat opens) | message (each message opens)
+        property string chatRead: "open"
         // Enter in the box under a chat: line (adds one) | send
         property string chatEnter: "line"
         // The chats that the person merged: hyperbox_core::merges reads and writes it.
@@ -1024,6 +1026,7 @@ Window {
                 chatCompact: appearanceSettings.chatSpacing === "compact"
                 chatThreadFull: appearanceSettings.chatThread === "full"
                 chatAutomated: appearanceSettings.chatAutomated
+                chatReads: appearanceSettings.chatRead !== "message"
                 chatEnterSends: appearanceSettings.chatEnter === "send"
                 chatMerges: appearanceSettings.chatMerges
                 onChatMergesRequested: merges => appearanceSettings.chatMerges = merges
